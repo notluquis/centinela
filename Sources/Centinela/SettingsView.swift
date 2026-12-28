@@ -49,8 +49,8 @@ struct SettingsView: View {
 /// used, but only for what it actually knows: the transient steps of a sign-in in progress.
 private struct AccountTab: View {
     let state: AppState
-    @State private var token = ""
-    @State private var offerTokenField = false
+    @LocalState private var token = ""
+    @LocalState private var offerTokenField = false
 
     private var settings: AppSettings { state.settings }
     private var login: LoginController { state.login }
@@ -206,9 +206,40 @@ private struct Caption: View {
 
 private struct QueryTab: View {
     let state: AppState
-    @State private var launchAtLogin = LaunchAtLogin()
+    @LocalState private var launchAtLogin = LaunchAtLogin()
 
     private var settings: AppSettings { state.settings }
+
+    private func quiet<Value>(_ path: WritableKeyPath<QuietHours, Value>) -> Binding<Value> {
+        Binding(
+            get: { settings.quietHours[keyPath: path] },
+            set: { settings.quietHours[keyPath: path] = $0; state.updateQuiet() }
+        )
+    }
+
+    /// Something about the login item that only System Settings can solve, and the way there.
+    private func loginItems(_ text: String) -> some View {
+        HStack {
+            Caption(text)
+            Button("Open", action: launchAtLogin.openSystemSettings)
+        }
+    }
+
+    /// `DatePicker` speaks in dates and the setting in minutes since midnight.
+    private func time(_ path: WritableKeyPath<QuietHours, Int>) -> Binding<Date> {
+        let minutes = quiet(path)
+        let calendar = Calendar.current
+        return Binding(
+            get: {
+                calendar.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60,
+                              second: 0, of: .now) ?? .now
+            },
+            set: {
+                let parts = calendar.dateComponents([.hour, .minute], from: $0)
+                minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+            }
+        )
+    }
 
     var body: some View {
         Form {
@@ -217,7 +248,9 @@ private struct QueryTab: View {
                     get: { settings.badgeMetric },
                     set: { settings.badgeMetric = $0 }
                 )) {
-                    ForEach(BadgeMetric.allCases, id: \.self) { Text($0.label).tag($0) }
+                    ForEach(BadgeMetric.allCases.filter { $0 != .assignedToMe || settings.tokenHasUser }, id: \.self) {
+                        Text($0.label).tag($0)
+                    }
                 }
 
                 Picker("Window", selection: Binding(
@@ -273,15 +306,39 @@ private struct QueryTab: View {
                     }
                 }
             } footer: {
-                Text("Each cycle asks for two cheap routes (the error series and uptime status)."
+                Caption("Each cycle asks for two cheap routes (the error series and uptime status)."
                     + " Counting *error events* in the menu bar rides that series for free;"
-                    + " counting any kind of *issue* adds one issue-list read per cycle — ten"
-                    + " times heavier, otherwise only fetched when the panel opens. The count is"
+                    + " counting any kind of *issue* adds one issue-list read per cycle —"
+                    + " slower and heavier, otherwise only fetched when the panel opens. The count is"
                     + " capped at the issue limit above. Sentry offers no webhooks to a desktop"
                     + " app: its notifications need a publicly reachable URL.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section {
+                Toggle("Quiet hours", isOn: quiet(\.isOn))
+                if settings.quietHours.isOn {
+                    DatePicker("From", selection: time(\.start), displayedComponents: .hourAndMinute)
+                    DatePicker("Until", selection: time(\.end), displayedComponents: .hourAndMinute)
+                }
+            } footer: {
+                Caption("The menu bar shows a moon instead of the count and the chart. An outage still"
+                    + " turns it red, and the panel works as always.")
+            }
+
+            if !state.data.errorsByProject.isEmpty {
+                Section {
+                    ForEach(state.data.errorsByProject.compactMap(\.slug), id: \.self) { slug in
+                        TextField(slug, text: Binding(
+                            get: { settings.repositories[slug] ?? "" },
+                            set: { settings.repositories[slug] = $0.isEmpty ? nil : $0 }
+                        ), prompt: Text("owner/name"))
+                    }
+                } header: {
+                    Text("Claude Code")
+                } footer: {
+                    Caption("The GitHub repository behind each project, so *Open in Claude Code* on an"
+                        + " issue starts in your clone of it. Left empty, it opens in your home folder.")
+                }
             }
 
             Section("System") {
@@ -290,13 +347,11 @@ private struct QueryTab: View {
                     set: { launchAtLogin.toggle($0) }
                 ))
                 if launchAtLogin.needsApproval {
-                    HStack {
-                        Text("Still needs approval in System Settings. An app cannot approve itself.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Open", action: launchAtLogin.openSystemSettings)
-                    }
+                    loginItems("Still needs approval in System Settings. An app cannot approve itself.")
+                }
+                if launchAtLogin.blockedByOldRecord {
+                    loginItems("macOS remembers an earlier build of Centinela, signed differently, and refuses"
+                        + " this one. Remove Centinela from the list in System Settings and switch this on again.")
                 }
                 if let error = launchAtLogin.lastError {
                     Text(error).font(.caption).foregroundStyle(.orange)

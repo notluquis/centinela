@@ -107,6 +107,9 @@ public struct SentryIssue: Codable, Sendable, Identifiable, Hashable {
 
     public var severity: Severity { Severity(sentryLevel: level) }
 
+    /// The issue's own Replays tab in Sentry.
+    public var replaysPage: URL { permalink.appending(path: "replays/") }
+
     /// Sentry's own triage, `high`, `medium` or `low`. Unknown values read as medium rather than
     /// as an error: this is a hint for colour, not a contract.
     public var triage: Triage { Triage(sentryPriority: priority) }
@@ -199,9 +202,11 @@ public struct UptimeMonitor: Codable, Sendable, Identifiable, Hashable {
     public var isActive: Bool { status == "active" }
 }
 
-/// Time series from `events-stats`. The response comes back as heterogeneous pairs
-/// `[epoch, [{"count": n}]]`, which is not an object, so there is no synthesizable `Codable`.
-public struct EventSeries: Sendable, Hashable {
+/// Time series from `events-timeseries`.
+///
+/// Two things to know about the shape: `timestamp` is in **milliseconds**, and `value` is `null`
+/// for a bucket with no data. A response with no series at all is an organization with no projects.
+public struct EventSeries: Decodable, Sendable, Hashable {
     public struct Point: Sendable, Hashable {
         public let time: Date
         public let count: Int
@@ -213,17 +218,17 @@ public struct EventSeries: Sendable, Hashable {
 
     public init(points: [Point]) { self.points = points }
 
-    public init(json: Data) throws {
-        guard
-            let root = try JSONSerialization.jsonObject(with: json) as? [String: Any],
-            let rows = root["data"] as? [[Any]]
-        else { throw SentryError.unexpectedResponse("events-stats without a `data` array") }
+    private struct Series: Decodable { let values: [Row] }
+    private struct Row: Decodable {
+        let timestamp: Double
+        let value: Double?
+    }
+    private enum CodingKeys: CodingKey { case timeSeries }
 
-        points = rows.compactMap { row in
-            guard row.count >= 2, let epoch = row[0] as? TimeInterval else { return nil }
-            let buckets = row[1] as? [[String: Any]] ?? []
-            let count = buckets.reduce(0) { $0 + (($1["count"] as? NSNumber)?.intValue ?? 0) }
-            return Point(time: Date(timeIntervalSince1970: epoch), count: count)
+    public init(from decoder: any Decoder) throws {
+        let series = try decoder.container(keyedBy: CodingKeys.self).decode([Series].self, forKey: .timeSeries)
+        points = (series.first?.values ?? []).map { row in
+            Point(time: Date(timeIntervalSince1970: row.timestamp / 1000), count: Int(row.value ?? 0))
         }
     }
 }
@@ -365,6 +370,12 @@ public struct Replay: Codable, Sendable, Identifiable, Hashable {
     }
 
     public var errorCount: Int { errorIDs?.count ?? 0 }
+
+    /// Sentry's page for this replay. The replay itself carries no link, unlike an issue; this
+    /// path is the one that works on sentry.io and on a self-hosted instance alike.
+    public func page(on host: URL, organization: String) -> URL {
+        host.appending(path: "organizations/\(organization)/replays/\(id)/")
+    }
 }
 
 /// A piece of user feedback. **Not verified against real data** for the same reason as `Replay`.

@@ -39,6 +39,18 @@
 	<true/>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
+	<!-- The feed itself is signed, not only the archive, so whoever can edit `appcast.xml` still
+	     cannot offer an update or rewrite its notes. It has a price: losing the private key, or
+	     editing the feed by hand, stops updates until Sparkle's 20-day fallback. -->
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
+	<!-- Updates here are a zip. A `.pkg` would run an installer, and nothing ships one. -->
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
 	<!-- Finder's Get Info and the standard About panel show this verbatim. It said "MIT",
 	     which names a licence and not a copyright holder. -->
 	<key>NSHumanReadableCopyright</key>

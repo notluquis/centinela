@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   publish:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 25
     permissions:
       contents: write
@@ -228,6 +228,18 @@ jobs:
             --signature "$(cat signature.txt)" \
             --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" \
             --notes-file changelog-section.md
+
+      # The app refuses a feed that is not signed (`SURequireSignedFeed`), so this has to be the
+      # LAST thing that touches `appcast.xml`. It is verified right here because the alternative
+      # is finding out from everybody whose updates stopped.
+      - name: Sign the appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          SIGN=$(find sparkle -name sign_update -type f -not -path '*old_dsa*' | head -1)
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN" --ed-key-file - appcast.xml
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN" --ed-key-file - --verify appcast.xml
 
       # `gh release` ships with the runner. A third-party action for this would be supply-chain
       # surface with nothing to show for it.

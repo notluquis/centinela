@@ -8,18 +8,20 @@ Measured on 2026-08-22 against a real organization. The date is here because the
 
 | API route | Time | Size |
 |---|---|---|
-| `events-stats` (the count and the sparkline) | 378 ms | 937 B |
+| `events-timeseries` (the count and the sparkline, 24 hours) | 363–456 ms | 1685 B |
 | `uptime` | 490 ms | 591 B |
 | `issues` (the list) | 1047 ms | 10.6 KB |
 
-The issue list is **the most expensive route in the whole API**: three times slower and eleven times heavier than the series. That is why the periodic cycle never touches it and it is only fetched when the panel opens. The split is the architecture, not an optimization.
+The issue list is **the most expensive route in the whole API**: more than twice as slow and six times heavier than the series. That is why the periodic cycle never touches it and it is only fetched when the panel opens. The split is the architecture, not an optimization.
+
+The first row was measured on 2026-12-27, when the app moved off `events-stats` (378 ms and 937 B in August). The new route names its fields, so the same series weighs almost twice as much: over 14 days it is 19.5 KB before compression. It is the one Sentry publishes, and the old one is marked experimental in their source. `uptime` and `issues` are still the August figures.
 
 Reproduce it with your own token:
 
 ```bash
 curl -s -o /dev/null -w '%{time_total}s %{size_download}B\n' \
   -H "Authorization: Bearer $TOKEN" \
-  'https://sentry.io/api/0/organizations/YOUR_ORG/events-stats/?statsPeriod=24h&interval=1h&yAxis=count()&query=event.type:error&project=-1'
+  'https://sentry.io/api/0/organizations/YOUR_ORG/events-timeseries/?statsPeriod=24h&interval=1h&yAxis=count()&dataset=errors&query=event.type:error&project=-1'
 ```
 
 Worth knowing before trying to optimize: **Sentry's API exposes no `ETag` on any of these routes**, so there is no conditional revalidation (304) to exploit. Staying light means asking for little, not asking cheaply. `gzip` is there, and `URLSession` negotiates it on its own.
@@ -37,7 +39,7 @@ What is done instead to avoid asking too much:
 | Measure | Effect |
 |---|---|
 | The panel fetches when it opens | When you look, the data is from that second, not from the last cycle |
-| The cycle asks only for the two cheap routes | 1.5 KB, not 10.6 KB |
+| The cycle asks only for the two cheap routes | 2.3 KB, not 10.6 KB |
 | `Timer` with 20% tolerance | Lets the system coalesce the wake-up instead of pulling the CPU out of idle just for this |
 | Stops on sleep, refreshes on wake | Zero requests while the lid is closed |
 
@@ -62,6 +64,7 @@ The row for memory after opening the panel is gone rather than guessed: measurin
   1. *"Instead of creating buttons with custom Liquid Glass effects […] use one of the button style APIs"*. Hence `.buttonStyle(.glass)` and not a hand-drawn background.
   2. *"Audit the backgrounds of sheets and popovers […] remove those custom background views"*. Hence the panel's background is left alone: `MenuBarExtra(.window)` already draws it, and stacking another material on top looks murky, not glassy.
   3. *"Combine custom Liquid Glass effects […] using a GlassEffectContainer"*. Hence the three footer buttons live in one container instead of loose.
+  4. The one the guide does not mention: macOS reads the SDK stamped in the binary, and below 26 it draws the system controls in the old style whatever the code says. swiftly's toolchain stamped the deployment target (`sdk 14.0`) until the Makefile exported `SDKROOT`; `make app` refuses a wrong stamp now. Releases were never affected, because the runner builds them with Xcode (0.10.0 says `sdk 26.5`).
 
   All behind `#available(macOS 26.0)`: on 14 and 15 it falls back to the plain style, which is the right one there.
 - Ephemeral `URLSession`: no disk cache, no cookies, nothing written.
@@ -84,7 +87,7 @@ Xcode is not needed. [`swiftly`](https://www.swift.org/install/macos/swiftly/), 
 ```bash
 brew install swiftly
 swiftly init
-swiftly install 6.3.3 --use
+swiftly install 6.4.4 --use
 ```
 
 That is about 60 s of download against Xcode's ~18 GB, and from there `swift build` compiles SwiftUI, AppKit and ServiceManagement without trouble. A clean release build takes **60 s** on Apple Silicon.

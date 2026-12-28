@@ -66,6 +66,18 @@ public final class AppSettings {
         didSet { defaults.set(badgeMetric.rawValue, forKey: "badgeMetric") }
     }
 
+    /// The order of the issue lists. In `queryShape` because Sentry does the sorting.
+    public var issueSort: IssueSort {
+        didSet { defaults.set(issueSort.rawValue, forKey: "issueSort") }
+    }
+
+    public var quietHours: QuietHours {
+        didSet {
+            defaults.set(quietHours.isOn, forKey: "quietHours")
+            defaults.set([quietHours.start, quietHours.end], forKey: "quietHoursRange")
+        }
+    }
+
     /// OAuth client id for the device flow. Empty in `UserDefaults` means "use Centinela's", not
     /// "there is none". It is not a secret (RFC 8628 treats these clients as public), which is
     /// why it lives here and not in the Keychain.
@@ -93,6 +105,18 @@ public final class AppSettings {
     /// `production`, so the control stays hidden until there is something to choose between.
     public var selectedEnvironment: String? {
         didSet { defaults.set(selectedEnvironment ?? "", forKey: "selectedEnvironment") }
+    }
+
+    /// GitHub `owner/name` by project slug, so "Open in Claude Code" starts in the right clone.
+    public var repositories: [String: String] {
+        didSet { defaults.set(repositories, forKey: "repositories") }
+    }
+
+    /// Whether there is a person behind the token for `assigned:me` to mean. Organization (`s`),
+    /// integration (`i`) and service account (`m`) tokens have none. The prefixes are Sentry's
+    /// `AuthTokenType`; a token older than the prefixes is a user's.
+    public var tokenHasUser: Bool {
+        !["sntrys_", "sntryi_", "sntrym_"].contains { token.hasPrefix($0) }
     }
 
     /// The last thing the Keychain said when it refused. `nil` when the last write went fine.
@@ -152,6 +176,13 @@ public final class AppSettings {
         // fresh install keeps the periodic cycle cheap. Choosing an issue count is an opt-in that
         // then persists (see `BadgeMetric`).
         badgeMetric = BadgeMetric(rawValue: defaults.string(forKey: "badgeMetric") ?? "") ?? .errorEvents
+        issueSort = IssueSort(rawValue: defaults.string(forKey: "issueSort") ?? "") ?? .lastSeen
+        var savedQuiet = QuietHours(isOn: defaults.bool(forKey: "quietHours"))
+        if let range = defaults.array(forKey: "quietHoursRange") as? [Int], range.count == 2 {
+            savedQuiet.start = range[0]
+            savedQuiet.end = range[1]
+        }
+        quietHours = savedQuiet
         let savedClient = defaults.string(forKey: "oauthClientID") ?? ""
         oauthClientID = savedClient.isEmpty ? DeviceFlow.centinelaClientID : savedClient
         let savedExpiry = defaults.double(forKey: "tokenExpiresAt")
@@ -162,6 +193,7 @@ public final class AppSettings {
         selectedProjectID = savedProject.isEmpty ? nil : savedProject
         let savedEnvironment = defaults.string(forKey: "selectedEnvironment") ?? ""
         selectedEnvironment = savedEnvironment.isEmpty ? nil : savedEnvironment
+        repositories = defaults.dictionary(forKey: "repositories") as? [String: String] ?? [:]
         token = (try? store.read(account: tokenAccount)).flatMap { $0 } ?? ""
         if token.isEmpty { token = adoptTokenFromOldAccount() }
     }
@@ -240,6 +272,9 @@ public final class AppSettings {
                 try store.save(newToken, account: tokenAccount)
             }
             token = newToken
+            // Sentry answers `assigned:me` with an empty list when there is no "me", so the menu
+            // bar would sit at 0 and mean nothing by it.
+            if !tokenHasUser, badgeMetric == .assignedToMe { badgeMetric = .errorEvents }
             lastStorageError = nil
             return true
         } catch {
@@ -316,34 +351,6 @@ public final class AppSettings {
     public var authMethod: AuthMethod {
         if token.isEmpty { return .signedOut }
         return tokenExpiresAt == nil ? .pastedToken : .deviceFlow
-    }
-
-    /// Everything that changes WHAT Sentry is asked, as one comparable value.
-    ///
-    /// Changing the window, the project, the environment or the issue limit used to change
-    /// nothing on screen until the next cycle, up to five minutes later: the value was stored,
-    /// the panel kept showing the answer to the previous question, and the only clue was that
-    /// the numbers did not match the controls. Views key their work on this so a change is a
-    /// change, and a preference that does not shape a query — the refresh interval, launch at
-    /// login — deliberately stays out of it and does not cost a request.
-    public struct QueryShape: Equatable, Sendable {
-        public let configured: Bool
-        let window: TimeWindow
-        let project: String?
-        let environment: String?
-        let maxIssues: Int
-        let badgeMetric: BadgeMetric
-    }
-
-    public var queryShape: QueryShape {
-        QueryShape(
-            configured: isConfigured,
-            window: window,
-            project: selectedProjectID,
-            environment: selectedEnvironment,
-            maxIssues: maxIssues,
-            badgeMetric: badgeMetric
-        )
     }
 
     /// When Sentry said not to ask again before, or `nil` when it has not said so.

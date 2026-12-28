@@ -119,44 +119,21 @@ enum PanelSection: String, CaseIterable, Identifiable {
     }
 }
 
-/// Which issues to show. All four are the same route with a different search query.
-enum IssueFilter: String, CaseIterable, Identifiable {
-    case unresolved
-    case forReview
-    case escalating
-    case regressed
-    case resolved
-    case archived
-    case all
-
-    var id: Self { self }
-
-    var label: String {
-        switch self {
-        case .unresolved: "Unresolved"
-        case .forReview: "For review"
-        case .escalating: "Escalating"
-        case .regressed: "Regressed"
-        case .resolved: "Resolved"
-        case .archived: "Archived"
-        case .all: "All"
-        }
-    }
-}
-
 struct PanelContent: View {
     let state: AppState
-    @State private var section: PanelSection
+    @LocalState private var section: PanelSection
 
     init(state: AppState, section: PanelSection = .issues) {
         self.state = state
         _section = State(initialValue: section)
     }
-    @State private var filter: IssueFilter = .unresolved
+    @LocalState private var filter: IssueFilter = .unresolved
+
+    @LocalState private var search = IssueSearch()
 
     /// Keyboard navigation of the issue list: the id of the highlighted row, whether the list has
     /// keyboard focus, and the environment opener that ↩ uses to open the selected issue.
-    @State private var selected: String?
+    @LocalState private var selected: String?
     @FocusState private var listFocused: Bool
     @Environment(\.openURL) private var openURL
 
@@ -173,48 +150,21 @@ struct PanelContent: View {
                         .tag(option)
                 }
             }
-            .pickerStyle(.segmented)
+            .sectionTabs()
             .labelsHidden()
             .padding(.horizontal, 12)
             .padding(.top, 8)
 
             if section == .issues {
-                // Right-aligned behind a funnel, so it reads as a refinement OF the Issues tab
-                // rather than a second row of tabs stacked under the first — which is what a
-                // left-aligned, full-looking control next to the segmented bar read as.
-                //
-                // A menu and NOT a second segmented control: Apple's guidance is to avoid
-                // focusable elements close to a segmented control, because segments select on
-                // focus rather than on click, and two touching bars stole each other's selection.
-                HStack(spacing: 0) {
-                    Spacer()
-                    // One `Menu`, funnel and label together, so the funnel is part of the button
-                    // instead of a dead icon beside it — clicking anywhere on it opens the list.
-                    // The inline `Picker` inside gives the four options their selected checkmark.
-                    Menu {
-                        Picker("Filter issues", selection: $filter) {
-                            ForEach(IssueFilter.allCases) { option in
-                                Text(issues(option).isEmpty
-                                     ? option.label
-                                     : "\(option.label) (\(issues(option).count))")
-                                    .tag(option)
-                            }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "line.3.horizontal.decrease")
-                            Text(issues(filter).isEmpty
-                                 ? filter.label
-                                 : "\(filter.label) (\(issues(filter).count))")
-                        }
-                        .font(.caption)
+                IssueControls(
+                    state: state, filter: $filter, search: $search,
+                    filters: visibleFilters, count: { issues($0).count },
+                    // Down or Return leaves the field for the list, on its first row.
+                    enterList: {
+                        listFocused = true
+                        selected = shown.first?.id
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
+                )
             }
 
             ScrollViewReader { proxy in
@@ -222,7 +172,12 @@ struct PanelContent: View {
                 VStack(alignment: .leading, spacing: 0) {
                     switch section {
                     case .issues:
-                        IssueSection(issues: issues(filter), loading: state.loading, selected: selected)
+                        IssueSection(
+                            issues: shown, loading: search.isActive ? search.isRunning : state.loading,
+                            repositories: state.settings.repositories,
+                            replayCounts: state.data.replayCounts, selected: selected,
+                            emptyMessage: search.emptyMessage
+                        )
                     case .health:
                         HealthSection(state: state)
                     case .performance:
@@ -234,7 +189,10 @@ struct PanelContent: View {
                     case .releases:
                         ReleaseSection(releases: state.data.releases, loading: state.loading)
                     case .feedback:
-                        FeedbackSection(feedback: state.data.feedback, replays: state.data.replays)
+                        FeedbackSection(
+                            feedback: state.data.feedback, replays: state.data.replays,
+                            replayPage: state.replayPage
+                        )
                     }
                 }
                 .padding(.top, 8)
@@ -279,6 +237,7 @@ struct PanelContent: View {
              .onKeyPress(.return) { openSelected(); return .handled }
              .onChange(of: section) { listFocused = section == .issues }
              .onChange(of: filter) { selected = nil }
+             .onChange(of: search.text) { selected = nil }
              .onAppear { listFocused = section == .issues }
             }
         }
@@ -287,7 +246,7 @@ struct PanelContent: View {
     /// Moves the keyboard selection within the current filter's list and scrolls it into view.
     /// From no selection, the first press lands on the top row.
     private func moveSelection(_ delta: Int, _ proxy: ScrollViewProxy) {
-        let list = issues(filter)
+        let list = shown
         guard !list.isEmpty else { return }
         let ids = list.map(\.id)
         let current = selected.flatMap { ids.firstIndex(of: $0) } ?? -1
@@ -298,7 +257,7 @@ struct PanelContent: View {
 
     /// Opens the selected issue in Sentry, the same destination its row's `Link` points at.
     private func openSelected() {
-        guard let id = selected, let issue = issues(filter).first(where: { $0.id == id }) else { return }
+        guard let id = selected, let issue = shown.first(where: { $0.id == id }) else { return }
         openURL(issue.permalink)
     }
 
@@ -308,10 +267,20 @@ struct PanelContent: View {
         PanelSection.allCases.filter { $0 != .feedback || count(.feedback) > 0 }
     }
 
+    /// "Assigned to me" is left out when the token belongs to nobody: Sentry would answer an empty
+    /// list, and the panel would say "All clear" about a question it never got to ask.
+    private var visibleFilters: [IssueFilter] {
+        IssueFilter.allCases.filter { $0 != .assignedToMe || state.settings.tokenHasUser }
+    }
+
+    /// The rows on screen: what the search found, or the filter's list when nobody is searching.
+    private var shown: [SentryIssue] { search.isActive ? search.found : issues(filter) }
+
     private func issues(_ option: IssueFilter) -> [SentryIssue] {
         switch option {
         case .unresolved: state.data.issues
-        case .forReview: state.data.forReview
+        case .assignedToMe: state.data.assigned
+        case .new: state.data.new
         case .escalating: state.data.escalating
         case .regressed: state.data.regressed
         case .resolved: state.data.resolved

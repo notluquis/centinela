@@ -32,11 +32,11 @@ open /Applications/Centinela.app
 
 Then click the icon, **Open Settings**, and sign in.
 
-It keeps itself up to date through [Sparkle](https://sparkle-project.org), verified against an EdDSA key of this project rather than against Apple.
+It keeps itself up to date through [Sparkle](https://sparkle-project.org), verified against an EdDSA key of this project rather than against Apple. The feed is signed with it too, not only the archive.
 
 ## Requirements
 
-macOS 14 or newer. **Xcode is not required** to build it — the [swiftly](https://www.swift.org/install/macos/swiftly/) toolchain is enough.
+macOS 14 or newer. **Xcode is not required** to build it — the [swiftly](https://www.swift.org/install/macos/swiftly/) toolchain is enough. With the macOS 27 SDK it has to be Swift 6.4 or newer.
 
 ## What it shows
 
@@ -45,13 +45,17 @@ macOS 14 or newer. **Xcode is not required** to build it — the [swiftly](https
 | Menu bar | Errors in the chosen window, with a sparkline | Every cycle (5 min by default) |
 | Menu bar | Red icon when an uptime monitor or a cron is down | Every cycle |
 | Menu bar | A crossed-out eye when there is no session | — |
-| Panel, Issues | Unresolved, for review, **escalating**, **regressed** | When the panel opens |
+| Menu bar | A moon instead of the numbers during quiet hours, if you set them. An outage still turns it red | — |
+| Panel, Issues | Unresolved, assigned to you, new, **escalating**, **regressed**, resolved, archived, all. Sorted by last seen, first seen, events or people | When the panel opens |
+| Panel, Issues | Search by title or issue id | As you type |
 | Panel, Health | Uptime, cron monitors, crash-free sessions, errors by project | Uptime and crons every cycle; the rest on open |
 | Panel, Performance | Slowest transactions by p95 span duration | When the panel opens |
 | Panel, Releases | Latest releases and how many new issues each brought | When the panel opens |
 | Panel, Feedback | User feedback and session replays, only when there is any | When the panel opens |
 
 Escalating and regressed are Sentry's own triage rather than ours: the first means it decided an issue is getting worse, the second that it came back after being marked resolved.
+
+Right-click an issue to copy its id, title or link, or to **open it in [Claude Code](https://code.claude.com/docs/en/deep-links)**, which starts in your clone if Settings knows the repository. The prompt carries the issue id and its link and nothing the error said, and it is not sent until you press Return. The item appears only when Claude Code is installed. An issue with session replays has **Open replays** there too.
 
 Everything can be narrowed **by project** and, when there is more than one, **by environment**. Both travel through a single place in the client so no query can quietly ignore them.
 

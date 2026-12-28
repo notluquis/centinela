@@ -225,6 +225,7 @@ struct PerformanceSection: View {
 struct FeedbackSection: View {
     let feedback: [UserFeedback]
     let replays: [Replay]
+    let replayPage: (Replay) -> URL?
 
     var body: some View {
         ForEach(feedback) { item in
@@ -247,22 +248,33 @@ struct FeedbackSection: View {
         if !replays.isEmpty {
             SectionHeader("Replays")
             ForEach(replays) { replay in
-                HStack {
-                    Text(replay.id)
-                        .font(.system(.caption, design: .monospaced))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    if replay.errorCount > 0 {
-                        Text("^[\(replay.errorCount) error](inflect: true)")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                    }
+                if let page = replayPage(replay) {
+                    Link(destination: page) { row(replay) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens the replay in Sentry")
+                } else {
+                    row(replay)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 3)
             }
         }
+    }
+
+    private func row(_ replay: Replay) -> some View {
+        HStack {
+            Text(replay.id)
+                .font(.system(.caption, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            if replay.errorCount > 0 {
+                Text("^[\(replay.errorCount) error](inflect: true)")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 3)
+        .contentShape(.rect)
     }
 }
 

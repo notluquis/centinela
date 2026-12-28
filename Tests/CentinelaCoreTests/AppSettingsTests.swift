@@ -56,7 +56,7 @@ struct AppSettingsTests {
         settings.organization = "example"
         #expect(!settings.isConfigured)
 
-        var notified = false
+        nonisolated(unsafe) var notified = false
         withObservationTracking {
             _ = settings.isConfigured
         } onChange: {
@@ -76,7 +76,7 @@ struct AppSettingsTests {
         settings.organization = "example"
         settings.saveToken("a-token")
 
-        var notified = false
+        nonisolated(unsafe) var notified = false
         withObservationTracking {
             _ = settings.isConfigured
         } onChange: {
@@ -147,6 +147,21 @@ struct AppSettingsTests {
         let fixture = fresh()
         defer { clean(fixture) }
         #expect(fixture.settings.badgeMetric == .errorEvents)
+    }
+
+    /// "forReview" was a choice until Sentry retired it, so it is on disk on some machines.
+    @Test("A saved count that no longer exists falls back to error events")
+    func retiredBadgeMetricFallsBack() {
+        let fixture = fresh()
+        defer { clean(fixture) }
+        let suite = UserDefaults(suiteName: fixture.suiteName)!
+        suite.set("forReview", forKey: "badgeMetric")
+        let reopened = AppSettings(
+            defaults: suite,
+            tokenAccount: fixture.settings.tokenAccountName,
+            refreshAccount: fixture.settings.refreshAccountName
+        )
+        #expect(reopened.badgeMetric == .errorEvents)
     }
 
     @Test("`authMethod` tells the two ways in apart, and survives a restart")
@@ -275,11 +290,17 @@ struct AppSettingsTests {
         settings.badgeMetric = .escalating
         #expect(settings.queryShape != shape, "the menu-bar metric shapes the query")
 
+        shape = settings.queryShape
+        settings.issueSort = .events
+        #expect(settings.queryShape != shape, "Sentry does the sorting, so the order shapes the query")
+
         // How often to ask is not part of what is asked, and neither is signing out and back in
         // to the same account.
         shape = settings.queryShape
         settings.intervalSeconds = 900
         #expect(settings.queryShape == shape, "the refresh interval must not cost a request")
+        settings.quietHours.isOn = true
+        #expect(settings.queryShape == shape, "quiet hours must not cost a request")
     }
 
     /// A rate limit belongs to the token that earned it. Left behind on sign-out, the next
@@ -313,5 +334,37 @@ struct AppSettingsTests {
         #expect(!settings.isRateLimited)
         settings.askAgainAfter = Date().addingTimeInterval(30)
         #expect(settings.isRateLimited)
+    }
+}
+
+extension AppSettingsTests {
+    /// The prefixes are split for the same reason as in `RoutesTests`: CI refuses the shape.
+    @Test("Only a token with a person behind it can ask what is assigned to me", arguments: [
+        ("u_", true), ("a_", true), ("s_", false), ("i_", false), ("m_", false)
+    ])
+    func assignedToMeNeedsAPerson(kind: String, hasUser: Bool) {
+        let fixture = fresh()
+        defer { clean(fixture) }
+        fixture.settings.badgeMetric = .assignedToMe
+        fixture.settings.saveToken("sntry" + kind + "invented")
+        #expect(fixture.settings.tokenHasUser == hasUser)
+        #expect(fixture.settings.badgeMetric == (hasUser ? .assignedToMe : .errorEvents))
+    }
+
+    @Test("The repositories, the order and the quiet hours survive a restart")
+    func panelPreferencesPersist() {
+        let fixture = fresh()
+        defer { clean(fixture) }
+        fixture.settings.repositories = ["example-api": "example/api"]
+        fixture.settings.issueSort = .users
+        fixture.settings.quietHours = QuietHours(isOn: true, start: 0, end: 435)
+        let reopened = AppSettings(
+            defaults: UserDefaults(suiteName: fixture.suiteName)!,
+            tokenAccount: fixture.settings.tokenAccountName,
+            refreshAccount: fixture.settings.refreshAccountName
+        )
+        #expect(reopened.repositories == ["example-api": "example/api"])
+        #expect(reopened.issueSort == .users)
+        #expect(reopened.quietHours == QuietHours(isOn: true, start: 0, end: 435))
     }
 }

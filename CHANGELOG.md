@@ -6,6 +6,42 @@ The release workflow reads the section for the tag being published out of this f
 
 ## [Unreleased]
 
+Two changes on Sentry's side broke the panel, and this follows them. Issues can be searched, sorted, filtered by "assigned to me" and opened in Claude Code, there are quiet hours, and the update feed is signed.
+
+### Added
+
+- **"Assigned to me" and "New"**, as filters in the panel and as menu-bar counts. "New" is Sentry's: created in the last seven days. It is the closest thing left to "For review", which Sentry removed without a successor. "Assigned to me" is offered only when the token belongs to a person: with an organization token Sentry answers an empty list instead of an error, and the panel would have said "All clear".
+- **Open in Claude Code**, on right-click. Settings → Query → Claude Code says which GitHub repository is behind each project, so it starts in the right clone. The prompt carries the issue id and its link, and not the error's title: that is text a stranger can write, and it would be going to an agent that runs commands.
+- **Search**, by title or by issue id. It asks Sentry instead of filtering the rows on screen, which are only the first few, so "nothing matches" means that. A title is looked for inside the current filter over the last 14 days; an id finds its issue whatever its state.
+- **Sort** by last seen, first seen, events or people, from the filter menu. Sentry does the sorting for the same reason.
+- **Replays open in Sentry**, from the Feedback tab and by right-click on an issue that has any. Written against Sentry's published schema: the organization this is built against records none.
+- **Quiet hours**, in Settings → Query. The menu bar shows a moon instead of the count and the chart. An outage still turns it red.
+
+### Changed
+
+- **On macOS 27 the panel's sections are tabs to VoiceOver**, and not a value being chosen, through the style that version adds for it.
+- **It still builds without Xcode on the macOS 27 SDK**, where `@State` became a macro that only Xcode can expand. That SDK needs Swift 6.4.
+
+### Fixed
+
+- **"Sentry answered 400." and half the panel empty.** Sentry retired "For review" on 2026-11-30 and `is:for_review` stopped being a valid search. The panel asked for it on every opening, and the refusal aborted everything after it: escalating, regressed, releases, crash-free sessions, errors by project, performance and the remaining filters. The query is gone, and a refused escalating or regressed search now costs its own list and nothing else.
+- **"Sentry is retiring `events-stats`."** It is retiring the dataset, not the route: a request that names no `dataset` gets `discover`, which is being removed and already answered 410 when this was written, which is why the chart was blank. The error series asks for `dataset=errors` now, and from `events-timeseries`, the route Sentry publishes.
+- **A refused error series no longer hides an outage.** The periodic refresh stored the uptime and cron monitors only after the series had arrived, so when that request failed the red icon stopped following reality. Each result is stored on its own now, and the refusal is still reported.
+- **An HTTP error says which route failed and why**, in Sentry's words, instead of only the number.
+- **Builds made with swiftly had half of Liquid Glass.** The linker was never told the SDK and stamped macOS 14 in the binary, so the system drew its own controls in the old style. Published releases were not affected, and are built with the macOS 27 SDK from this one on. The section tabs fill the panel's width again, and the search field and the footer buttons take the new shapes.
+- **"Operation not permitted" on Launch at login** says what it means: macOS still remembers a build signed differently, and that record has to be removed in System Settings.
+- The note under Settings → Query showed its emphasis as literal asterisks.
+
+### Security
+
+- **Sparkle 2.9.6 → 2.11.1.** It fixes an escape from the sandbox through the installer ([GHSA-rw5q-p75w-q253](https://github.com/sparkle-project/Sparkle/security/advisories/GHSA-rw5q-p75w-q253)), and this app is sandboxed, plus memory safety in delta updates, which this app does not publish. Dependabot watches Swift packages now, so the next one does not wait for somebody to look.
+
+- **The update feed is signed, and not only the archive.** Whoever managed to edit `appcast.xml` could not have installed anything, but could have rewritten the notes or offered an old version. Sparkle now refuses a feed that is not signed, or that is meant for another app, checks the archive before unpacking it, and refuses installer packages, which this project does not ship.
+
+### Removed
+
+- The "For review" filter and menu-bar count, because Sentry no longer has the state behind them. Anyone who had picked that count goes back to error events.
+
 ## [0.10.0] — 2026-09-03
 
 The menu-bar number can count open issues instead of raw error events, the panel gets a design pass — a readable chart, status badges, a hover-and-copy list — and a release whose project id came back as a number no longer blanks the Health tab.

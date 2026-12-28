@@ -28,6 +28,14 @@ disabled_rules:
   # is worse than not having it. `implicitly_unwrapped_optional`, which stays on, covers the
   # pattern that actually bites: a `T!` property someone reads before assigning it.
 
+custom_rules:
+  state_needs_xcode:
+    name: "@State needs Xcode"
+    regex: '@State\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: "Use @LocalState: from the macOS 27 SDK on, @State only compiles with Xcode."
+    severity: error
+
 identifier_name:
   min_length: 2
   max_length: 50

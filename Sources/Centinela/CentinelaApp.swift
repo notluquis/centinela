@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct CentinelaApp: App {
-    @State private var state = AppState()
+    @LocalState private var state = AppState()
 
     var body: some Scene {
         MenuBarExtra {

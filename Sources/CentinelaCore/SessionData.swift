@@ -20,7 +20,8 @@ public struct SessionData: Sendable {
     public var series: EventSeries = .init(points: [])
     public var monitors: [UptimeMonitor] = []
     public var issues: [SentryIssue] = []
-    public var forReview: [SentryIssue] = []
+    public var assigned: [SentryIssue] = []
+    public var new: [SentryIssue] = []
     public var escalating: [SentryIssue] = []
     public var regressed: [SentryIssue] = []
     public var resolved: [SentryIssue] = []
@@ -37,11 +38,18 @@ public struct SessionData: Sendable {
     /// itself returns by default, so it is the fallback when no single project is selected.
     public var transactionThreshold: Double = 300
     public var replays: [Replay] = []
+    /// How many replays each issue on screen has, by issue id.
+    public var replayCounts: [String: Int] = [:]
     public var feedback: [UserFeedback] = []
 
     public var lastError: String?
     public var tokenTooPowerful = false
     public var deprecation: DeprecationNotice?
+
+    /// Every issue some list shows. The same one can be in several.
+    public var everyIssue: [SentryIssue] {
+        issues + assigned + new + escalating + regressed + resolved + archived + allIssues
+    }
 
     public init() {}
 }

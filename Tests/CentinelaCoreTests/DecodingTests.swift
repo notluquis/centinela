@@ -75,21 +75,25 @@ struct DecodingTests {
         #expect(issues[1].isUnhandled == nil)
     }
 
-    /// `events-stats` returns heterogeneous pairs `[epoch, [{"count": n}]]`, which are not an
-    /// object and therefore have no synthesizable `Codable`. The fourth point carries an empty
-    /// bucket list, which is what arrives when there were no events in that interval.
-    @Test("The event series comes from heterogeneous pairs")
+    /// Timestamps arrive in milliseconds and a bucket with no data has a `null` value.
+    @Test("The event series reads milliseconds and null buckets")
     func eventSeries() throws {
-        let series = try EventSeries(json: fixture("events-stats"))
+        let series = try SentryClient.decoder.decode(EventSeries.self, from: fixture("events-timeseries"))
         #expect(series.points.map(\.count) == [0, 1, 4, 0])
         #expect(series.total == 5)
         #expect(series.points[0].time.timeIntervalSince1970 == 1_787_335_200)
     }
 
-    @Test("A response without `data` fails loudly instead of returning an empty series")
+    @Test("An organization without projects is an empty series, not an error")
+    func seriesWithoutProjects() throws {
+        let series = try SentryClient.decoder.decode(EventSeries.self, from: Data(#"{"timeSeries": []}"#.utf8))
+        #expect(series.points.isEmpty)
+    }
+
+    @Test("A response without `timeSeries` fails loudly instead of returning an empty series")
     func seriesWithoutData() {
-        #expect(throws: SentryError.self) {
-            try EventSeries(json: Data(#"{"meta": {}}"#.utf8))
+        #expect(throws: DecodingError.self) {
+            try SentryClient.decoder.decode(EventSeries.self, from: Data(#"{"meta": {}}"#.utf8))
         }
     }
 
