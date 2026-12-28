@@ -6,6 +6,8 @@ The release workflow reads the section for the tag being published out of this f
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-28
+
 Two changes on Sentry's side broke the panel, and this follows them. Issues can be searched, sorted, filtered by "assigned to me" and opened in Claude Code, there are quiet hours, and the update feed is signed.
 
 ### Added
