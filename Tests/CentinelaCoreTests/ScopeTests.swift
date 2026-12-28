@@ -76,10 +76,10 @@ struct ScopeTests {
         let api = client(session)
         switch name {
         case "unresolved": _ = try await api.unresolvedIssues(window: .twentyFourHours)
-        case "assigned to me": _ = try await api.assignedIssues()
-        case "new": _ = try await api.newIssues()
-        case "escalating": _ = try await api.escalatingIssues()
-        default: _ = try await api.regressedIssues()
+        case "assigned to me": _ = try await api.assignedIssues(window: .fourteenDays, limit: 10)
+        case "new": _ = try await api.newIssues(window: .fourteenDays, limit: 10)
+        case "escalating": _ = try await api.escalatingIssues(window: .fourteenDays, limit: 10)
+        default: _ = try await api.regressedIssues(window: .fourteenDays, limit: 10)
         }
         let asked = try #require(StubServer.requests(session).first?.path)
         #expect(asked.contains(expected))

@@ -235,12 +235,18 @@ final class AppState {
         loading = true
         defer { loading = false }
         do {
-            async let issues = client.unresolvedIssues(window: settings.window, limit: settings.maxIssues)
+            // The same window and limit as `badgeIssues`: these land in the slots the menu bar counts,
+            // so asking a different question here changed its number whenever the panel opened.
+            let window = settings.window
+            let limit = settings.maxIssues
+            async let issues = client.unresolvedIssues(window: window, limit: limit)
             let hasUser = settings.tokenHasUser
-            async let assigned = refusable { hasUser ? try await client.assignedIssues() : [] }
-            async let new = refusable { try await client.newIssues() }
-            async let escalating = refusable { try await client.escalatingIssues() }
-            async let regressed = refusable { try await client.regressedIssues() }
+            async let assigned = refusable {
+                hasUser ? try await client.assignedIssues(window: window, limit: limit) : []
+            }
+            async let new = refusable { try await client.newIssues(window: window, limit: limit) }
+            async let escalating = refusable { try await client.escalatingIssues(window: window, limit: limit) }
+            async let regressed = refusable { try await client.regressedIssues(window: window, limit: limit) }
             async let releases = client.latestReleases()
             async let crashFree = client.crashFreeRate(window: settings.window)
             async let byProject = client.errorsByProject(window: settings.window)
@@ -311,16 +317,6 @@ final class AppState {
 
     // MARK: - What gets drawn up top
 
-    /// Drops everything that belonged to the session that just ended.
-    ///
-    /// Without this, signing out left the last numbers on screen forever: `refreshCheap` bailed
-    /// out at `guard let client` before touching anything, so the menu bar kept showing 539
-    /// errors above a panel that said "Not configured yet". The data is not stale, it belongs to
-    /// an account the app no longer has.
-    ///
-    /// Every field is listed by hand. That is the weak part: a field added later and not added
-    /// here comes back to haunt the next sign-out, and `AppState` lives in the app target, which
-    /// the suite cannot reach because it needs AppKit. Keep this next to the declarations.
     /// Drops everything that belonged to the session that just ended.
     ///
     /// One assignment, because `SessionData` is one value. It used to be eighteen by hand, which
