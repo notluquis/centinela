@@ -1,10 +1,57 @@
-<?xml version='1.0' encoding='utf-8'?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <title>Centinela</title>
+    <sparkle:bundleIdentifier>cl.bioalergia.centinela</sparkle:bundleIdentifier>
     <link>https://github.com/notluquis/centinela</link>
     <description>Your Sentry issues in the macOS menu bar.</description>
     <language>en</language>
+    <item>
+      <title>Version 0.11.0</title>
+      <sparkle:version>106</sparkle:version>
+      <sparkle:shortVersionString>0.11.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown">Two changes on Sentry's side broke the panel, and this follows them. Issues can be searched, sorted, filtered by "assigned to me" and opened in Claude Code, there are quiet hours, and the update feed is signed.
+
+### Added
+
+- **"Assigned to me" and "New"**, as filters in the panel and as menu-bar counts. "New" is Sentry's: created in the last seven days. It is the closest thing left to "For review", which Sentry removed without a successor. "Assigned to me" is offered only when the token belongs to a person: with an organization token Sentry answers an empty list instead of an error, and the panel would have said "All clear".
+- **Open in Claude Code**, on right-click. Settings → Query → Claude Code says which GitHub repository is behind each project, so it starts in the right clone. The prompt carries the issue id and its link, and not the error's title: that is text a stranger can write, and it would be going to an agent that runs commands.
+- **Search**, by title or by issue id. It asks Sentry instead of filtering the rows on screen, which are only the first few, so "nothing matches" means that. A title is looked for inside the current filter over the last 14 days; an id finds its issue whatever its state.
+- **Sort** by last seen, first seen, events or people, from the filter menu. Sentry does the sorting for the same reason.
+- **Replays open in Sentry**, from the Feedback tab and by right-click on an issue that has any. Written against Sentry's published schema: the organization this is built against records none.
+- **Quiet hours**, in Settings → Query. The menu bar shows a moon instead of the count and the chart. An outage still turns it red.
+
+### Changed
+
+- **On macOS 27 the panel's sections are tabs to VoiceOver**, and not a value being chosen, through the style that version adds for it.
+- **It still builds without Xcode on the macOS 27 SDK**, where `@State` became a macro that only Xcode can expand. That SDK needs Swift 6.4.
+
+### Fixed
+
+- **"Sentry answered 400." and half the panel empty.** Sentry retired "For review" on 2026-11-30 and `is:for_review` stopped being a valid search. The panel asked for it on every opening, and the refusal aborted everything after it: escalating, regressed, releases, crash-free sessions, errors by project, performance and the remaining filters. The query is gone, and a refused escalating or regressed search now costs its own list and nothing else.
+- **"Sentry is retiring `events-stats`."** It is retiring the dataset, not the route: a request that names no `dataset` gets `discover`, which is being removed and already answered 410 when this was written, which is why the chart was blank. The error series asks for `dataset=errors` now, and from `events-timeseries`, the route Sentry publishes.
+- **A refused error series no longer hides an outage.** The periodic refresh stored the uptime and cron monitors only after the series had arrived, so when that request failed the red icon stopped following reality. Each result is stored on its own now, and the refusal is still reported.
+- **Opening the panel no longer changes the menu-bar count.** The escalating and regressed lists were asked for again over 14 days and cut at ten, whatever Settings said, so a count over ten fell to a plain "10".
+- **An HTTP error says which route failed and why**, in Sentry's words, instead of only the number.
+- **Builds made with swiftly had half of Liquid Glass.** The linker was never told the SDK and stamped macOS 14 in the binary, so the system drew its own controls in the old style. Published releases were not affected, and are built with the macOS 27 SDK from this one on. The section tabs fill the panel's width again, and the search field and the footer buttons take the new shapes.
+- **"Operation not permitted" on Launch at login** says what it means: macOS still remembers a build signed differently, and that record has to be removed in System Settings.
+- The note under Settings → Query showed its emphasis as literal asterisks.
+
+### Security
+
+- **Sparkle 2.9.6 → 2.11.1.** It fixes an escape from the sandbox through the installer ([GHSA-rw5q-p75w-q253](https://github.com/sparkle-project/Sparkle/security/advisories/GHSA-rw5q-p75w-q253)), and this app is sandboxed, plus memory safety in delta updates, which this app does not publish. Dependabot watches Swift packages now, so the next one does not wait for somebody to look.
+
+- **The update feed is signed, and not only the archive.** Whoever managed to edit `appcast.xml` could not have installed anything, but could have rewritten the notes or offered an old version. Sparkle now refuses a feed that is not signed, or that is meant for another app, checks the archive before unpacking it, and refuses installer packages, which this project does not ship.
+
+### Removed
+
+- The "For review" filter and menu-bar count, because Sentry no longer has the state behind them. Anyone who had picked that count goes back to error events.</description>
+      <sparkle:fullReleaseNotesLink>https://github.com/notluquis/centinela/releases/tag/v0.11.0</sparkle:fullReleaseNotesLink>
+      <pubDate>Mon, 28 Dec 2026 17:08:30 +0000</pubDate>
+      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.11.0/Centinela.zip" sparkle:edSignature="Y8DfxlHtnPFDTkTzqjn/UejfSWL9ByRKL3erca9xAr9Wy9RnlCILj40T0k8LtC5N45fkfaoJ+YEs2sKtSvLTBQ==" length="2772082" type="application/octet-stream"></enclosure>
+    </item>
     <item>
       <title>Version 0.10.0</title>
       <sparkle:version>99</sparkle:version>
@@ -34,7 +81,7 @@
 - **A release whose `projects[].id` arrived as a number blanked the Health tab.** Sentry sends that id as a string from `/projects/` but as a number where a project is embedded in a release — the quirk already recorded for `stats_v2`. The number threw a `typeMismatch` that aborted the whole periodic read, taking the crash-free rate and the per-project breakdown down with the releases. `Project` now decodes either shape, and releases, crash-free and the breakdown are tolerant so one surprising field never blanks the rest again.</description>
       <sparkle:fullReleaseNotesLink>https://github.com/notluquis/centinela/releases/tag/v0.10.0</sparkle:fullReleaseNotesLink>
       <pubDate>Thu, 03 Sep 2026 03:56:14 +0000</pubDate>
-      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.10.0/Centinela.zip" sparkle:edSignature="mMPj7b2qmvFqGP221G3ukfOR998rvZZfiX4qs0CMH7oS2NYjt9L+r1+soKRD/jqi/3ce/IvyC7yyH3Nv5OYXBA==" length="2698402" type="application/octet-stream" />
+      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.10.0/Centinela.zip" sparkle:edSignature="mMPj7b2qmvFqGP221G3ukfOR998rvZZfiX4qs0CMH7oS2NYjt9L+r1+soKRD/jqi/3ce/IvyC7yyH3Nv5OYXBA==" length="2698402" type="application/octet-stream"></enclosure>
     </item>
     <item>
       <title>Version 0.9.0</title>
@@ -91,7 +138,7 @@ Issue rows fit on one line again, About stops describing a version of the app th
 - **`Keychain` no longer counts its own reads.** That counter was production code kept alive by a single test, added before `SecretStore` existed. Now that there is a seam, the test brings its own counting store and production carries nothing for it. Verified the guard still fails: restoring the old ordering in `shouldRefresh` turns it red.</description>
       <sparkle:fullReleaseNotesLink>https://github.com/notluquis/centinela/releases/tag/v0.9.0</sparkle:fullReleaseNotesLink>
       <pubDate>Mon, 24 Aug 2026 15:21:29 +0000</pubDate>
-      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.9.0/Centinela.zip" sparkle:edSignature="ZM5mLhXT2jFoLh6wpRwDa/r+zj5hDR0AV6wKyfMLdR/XrlmDPxsNc1BLO/rOaC0i8kteFbmURZoiOxDrdpVKCA==" length="2625084" type="application/octet-stream" />
+      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.9.0/Centinela.zip" sparkle:edSignature="ZM5mLhXT2jFoLh6wpRwDa/r+zj5hDR0AV6wKyfMLdR/XrlmDPxsNc1BLO/rOaC0i8kteFbmURZoiOxDrdpVKCA==" length="2625084" type="application/octet-stream"></enclosure>
     </item>
     <item>
       <title>Version 0.8.0</title>
@@ -124,7 +171,7 @@ Issue rows fit on one line again, About stops describing a version of the app th
 - **Two Spanish identifiers the English sweep missed**, `duracion(_ milisegundos:)`. Found because muter emitted broken Swift inside that function and printed the name. The sweep before it used a dictionary chosen by hand and could only find words somebody thought of; a re-sweep over all 428 declared identifiers now finds none.</description>
       <sparkle:fullReleaseNotesLink>https://github.com/notluquis/centinela/releases/tag/v0.8.0</sparkle:fullReleaseNotesLink>
       <pubDate>Mon, 24 Aug 2026 03:57:07 +0000</pubDate>
-      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.8.0/Centinela.zip" sparkle:edSignature="xoFIsr2hGSdN9CpEvkvl8cryp2iMi/rFWsBGf3YSjD/2YXBF8EvcYMSHR4SfIIYzZNNXP05A/VwgZCIrt81KDA==" length="2611283" type="application/octet-stream" />
+      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.8.0/Centinela.zip" sparkle:edSignature="xoFIsr2hGSdN9CpEvkvl8cryp2iMi/rFWsBGf3YSjD/2YXBF8EvcYMSHR4SfIIYzZNNXP05A/VwgZCIrt81KDA==" length="2611283" type="application/octet-stream"></enclosure>
     </item>
     <item>
       <title>Version 0.7.0</title>
@@ -168,7 +215,7 @@ Issue rows fit on one line again, About stops describing a version of the app th
 - **The README claimed the Keychain token was already readable by any process running as you, and it was not.** Measured on a throwaway item created by a signed build: `/usr/bin/security` reading it prompts, and `securityd` logs `displaying keychain prompt for /usr/bin/security`. The item is bound to a signature. That inverts the paragraph resting on it: `disable-library-validation` costs more than was written, not less, because code inside the process is exactly the identity the Keychain admits without asking.</description>
       <sparkle:fullReleaseNotesLink>https://github.com/notluquis/centinela/releases/tag/v0.7.0</sparkle:fullReleaseNotesLink>
       <pubDate>Mon, 24 Aug 2026 01:33:34 +0000</pubDate>
-      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.7.0/Centinela.zip" sparkle:edSignature="lHWWffVA9WaZhX1sFDD048HOFx4Nu6w23b/sI60x53uFXZYjGjAuHDoq1ucYbs5erj8bz2DE2xfmfmm5nVpoDw==" length="2606067" type="application/octet-stream" />
+      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.7.0/Centinela.zip" sparkle:edSignature="lHWWffVA9WaZhX1sFDD048HOFx4Nu6w23b/sI60x53uFXZYjGjAuHDoq1ucYbs5erj8bz2DE2xfmfmm5nVpoDw==" length="2606067" type="application/octet-stream"></enclosure>
     </item>
     <item>
       <title>Version 0.6.1</title>
@@ -180,7 +227,7 @@ Issue rows fit on one line again, About stops describing a version of the app th
 - **Signing in with the panel already open left the issue list empty over a menu bar counting 539 errors.** The cheap cycle was fixed in 0.6.0 to run the moment a session appears, but the expensive route hangs off the panel's `.task`, which runs once per appearance and never again: it had already run and returned at `guard let client` while there was still no token. It is keyed on the session being usable now, so it runs again the moment there is something to ask. Same shape as the bug above it, one level down, which is the argument for keying rather than adding another call site.</description>
       <sparkle:fullReleaseNotesLink>https://github.com/notluquis/centinela/releases/tag/v0.6.1</sparkle:fullReleaseNotesLink>
       <pubDate>Mon, 24 Aug 2026 00:10:02 +0000</pubDate>
-      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.6.1/Centinela.zip" sparkle:edSignature="MwdtICq3v57DyA0G+XBwl6cRxtT0UVI+GhskZXtpePXhN1oK9CjM4zphAIJyWT9AufyIKBTmW4EU53Nrspn+Bw==" length="2581442" type="application/octet-stream" />
+      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.6.1/Centinela.zip" sparkle:edSignature="MwdtICq3v57DyA0G+XBwl6cRxtT0UVI+GhskZXtpePXhN1oK9CjM4zphAIJyWT9AufyIKBTmW4EU53Nrspn+Bw==" length="2581442" type="application/octet-stream"></enclosure>
     </item>
     <item>
       <title>Version 0.6.0</title>
@@ -207,7 +254,7 @@ Issue rows fit on one line again, About stops describing a version of the app th
 - Organization, server and OAuth client are one Connection section, and all three stay editable while signed in: a self-hosted address typed wrong is exactly the case where a stored session cannot be used and the field is what needs fixing. As separate sections with a header and a footer each they did not fit the 430 pt window, and the render probe showed the last one cut off at the edge in all three states.</description>
       <sparkle:fullReleaseNotesLink>https://github.com/notluquis/centinela/releases/tag/v0.6.0</sparkle:fullReleaseNotesLink>
       <pubDate>Sun, 23 Aug 2026 23:26:20 +0000</pubDate>
-      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.6.0/Centinela.zip" sparkle:edSignature="sp85SnPq841NZWC2Ae5nV7bkT91dahNPAiyQtSyTJsZQXHOznDcvoHM+9GeSv+2v+DmhajCYKrxu463tkGh4Cg==" length="2581099" type="application/octet-stream" />
+      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.6.0/Centinela.zip" sparkle:edSignature="sp85SnPq841NZWC2Ae5nV7bkT91dahNPAiyQtSyTJsZQXHOznDcvoHM+9GeSv+2v+DmhajCYKrxu463tkGh4Cg==" length="2581099" type="application/octet-stream"></enclosure>
     </item>
     <item>
       <title>Version 0.5.0</title>
@@ -240,7 +287,7 @@ Issue rows fit on one line again, About stops describing a version of the app th
   `&lt;description&gt;`, so the section goes in verbatim with no conversion step to get wrong.</description>
       <sparkle:fullReleaseNotesLink>https://github.com/notluquis/centinela/releases/tag/v0.5.0</sparkle:fullReleaseNotesLink>
       <pubDate>Sun, 23 Aug 2026 20:05:01 +0000</pubDate>
-      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.5.0/Centinela.zip" sparkle:edSignature="Azs6OlSWM6pMxmIG3G5/q9tVIe1+bCY/4lbk1Z7yov0Z2KYkrBCXvmJj3FoAJit7FfGPqI7VNpQjjzqmZ0ubAw==" length="2577440" type="application/octet-stream" />
+      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.5.0/Centinela.zip" sparkle:edSignature="Azs6OlSWM6pMxmIG3G5/q9tVIe1+bCY/4lbk1Z7yov0Z2KYkrBCXvmJj3FoAJit7FfGPqI7VNpQjjzqmZ0ubAw==" length="2577440" type="application/octet-stream"></enclosure>
     </item>
     <item>
       <title>Version 0.4.0</title>
@@ -249,7 +296,7 @@ Issue rows fit on one line again, About stops describing a version of the app th
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <sparkle:releaseNotesLink>https://github.com/notluquis/centinela/releases/tag/v0.4.0</sparkle:releaseNotesLink>
       <pubDate>Sun, 23 Aug 2026 17:50:31 +0000</pubDate>
-      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.4.0/Centinela.zip" sparkle:edSignature="9gABU+2TKAR/KA4r/+3fCnGB/JJsqkNc2GX3hZDSHfqHjGnmNChi77pyQJqJA9I0ZGSRRjIlC0uia3Gl6KW9BA==" length="2561522" type="application/octet-stream" />
+      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.4.0/Centinela.zip" sparkle:edSignature="9gABU+2TKAR/KA4r/+3fCnGB/JJsqkNc2GX3hZDSHfqHjGnmNChi77pyQJqJA9I0ZGSRRjIlC0uia3Gl6KW9BA==" length="2561522" type="application/octet-stream"></enclosure>
     </item>
     <item>
       <title>Version 0.3.0</title>
@@ -258,7 +305,10 @@ Issue rows fit on one line again, About stops describing a version of the app th
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <sparkle:releaseNotesLink>https://github.com/notluquis/centinela/releases/tag/v0.3.0</sparkle:releaseNotesLink>
       <pubDate>Sun, 23 Aug 2026 17:05:01 +0000</pubDate>
-      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.3.0/Centinela.zip" sparkle:edSignature="dRw13G/dWG5N7VZ/TtPWst/2kKW2VeUhOdD52SJsup/4a/5lfOKDtSXQDxjbr45PPS4lxevqCwcO2oK8+hJhDQ==" length="2470838" type="application/octet-stream" />
+      <enclosure url="https://github.com/notluquis/centinela/releases/download/v0.3.0/Centinela.zip" sparkle:edSignature="dRw13G/dWG5N7VZ/TtPWst/2kKW2VeUhOdD52SJsup/4a/5lfOKDtSXQDxjbr45PPS4lxevqCwcO2oK8+hJhDQ==" length="2470838" type="application/octet-stream"></enclosure>
     </item>
   </channel>
-</rss>
+</rss><!-- sparkle-signatures:
+edSignature: a4eZQdD966bKrwJXWZbKLxVb4m9gFP1xJrxMrjDo8HQye6JMRp5V0bf2BEaU4i9xor13DC28C+dOaGT7kcDJBg==
+length: 48880
+-->
