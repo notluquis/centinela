@@ -64,10 +64,11 @@ import SwiftUI
         for index in 0..<24 {
             let at: Int = Int(now.timeIntervalSince1970) - (24 - index) * 3600
             let howMany: Int = heights[index % 16]
-            rows.append("[\(at),[{\"count\":\(howMany)}]]")
+            rows.append("{\"timestamp\":\(at)000,\"value\":\(howMany)}")
         }
-        let raw: String = "{\"data\":[" + rows.joined(separator: ",") + "]}"
-        state.data.series = (try? EventSeries(json: Data(raw.utf8))) ?? EventSeries(points: [])
+        let raw: String = "{\"timeSeries\":[{\"values\":[" + rows.joined(separator: ",") + "]}]}"
+        state.data.series = (try? JSONDecoder().decode(EventSeries.self, from: Data(raw.utf8)))
+            ?? EventSeries(points: [])
         state.lastUpdated = now
 
         // Health needs something in it, because the second panel in the picture shows that
@@ -143,8 +144,20 @@ import SwiftUI
             state.lastUpdated = now.addingTimeInterval(-90)
             host.displayIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
-            host.cacheDisplay(in: host.bounds, to: rep)
+            // The window as the system composes it, and not `cacheDisplay`: that one asks the view to
+            // draw itself, and Liquid Glass is drawn by the window server. The selected tab came out
+            // as a black box and the search field with no edge. Needs Screen Recording permission.
+            let file = FileManager.default.temporaryDirectory.appending(path: "centinela-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let capture = Process()
+            capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            capture.arguments = ["-x", "-o", "-l", String(win.windowNumber), file.path]
+            try? capture.run()
+            capture.waitUntilExit()
+            guard let rep = (try? Data(contentsOf: file)).flatMap(NSBitmapImageRep.init(data:)) else {
+                print("  the window could not be captured: is Screen Recording allowed for this terminal?")
+                exit(1)
+            }
             let image = NSImage(size: host.bounds.size)
             image.addRepresentation(rep)
             win.orderOut(nil)

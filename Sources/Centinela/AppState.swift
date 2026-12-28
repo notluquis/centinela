@@ -6,7 +6,7 @@ import SwiftUI
 /// Every piece of state the UI observes, and the only place that decides WHEN the API is called.
 ///
 /// The split is not cosmetic. `refreshCheap()` runs on every timer tick and asks for the two
-/// routes measured as cheap (error series 378 ms / 937 B, uptime 490 ms). `refreshExpensive()`
+/// routes measured as cheap (error series 363 ms / 1685 B, uptime 490 ms). `refreshExpensive()`
 /// asks for the issue list (1047 ms / 10.6 KB) and is only called when the panel opens. Sentry's
 /// API exposes no ETag on any route, so there is no conditional revalidation to exploit: staying
 /// light means asking for little, not asking cheaply.
@@ -44,6 +44,11 @@ final class AppState {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var asleep = false
+    @ObservationIgnored private var quietTimer: Timer?
+
+    /// Whether the menu bar is inside the quiet hours. Stored, because a view does not redraw
+    /// when the clock moves.
+    private(set) var quiet = false
 
     var settings: AppSettings
     let login: LoginController
@@ -72,7 +77,8 @@ final class AppState {
         return SentryClient(
             credentials: credentials,
             projectID: settings.selectedProjectID,
-            environment: settings.selectedEnvironment
+            environment: settings.selectedEnvironment,
+            sort: settings.issueSort
         ) { [weak self] notice in
             Task { @MainActor in self?.data.deprecation = notice }
         }
@@ -101,6 +107,19 @@ final class AppState {
         fresh.tolerance = every * 0.2
         RunLoop.main.add(fresh, forMode: .common)
         timer = fresh
+    }
+
+    /// Settles whether it is quiet now, and comes back when that changes. The cycle calls it too:
+    /// after sleep or a clock change the timer below can be late, and that catches it up.
+    func updateQuiet() {
+        quiet = settings.quietHours.contains(.now)
+        quietTimer?.invalidate()
+        guard let next = settings.quietHours.nextChange(after: .now) else { return }
+        let fresh = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.updateQuiet() }
+        }
+        RunLoop.main.add(fresh, forMode: .common)
+        quietTimer = fresh
     }
 
     /// On sleep the timer stops, and on wake it refreshes immediately. Without this, `Timer`
@@ -132,6 +151,7 @@ final class AppState {
 
     func refreshCheap() async {
         guard !asleep else { return }
+        updateQuiet()
         // Before asking for anything: if the OAuth token is about to expire, renew it. This
         // lives here rather than on its own timer because what matters is having a live token
         // right when it is about to be used, not having tried while the machine was asleep.
@@ -156,21 +176,29 @@ final class AppState {
             // Cron monitors join the cheap cycle because a failing cron belongs in the menu bar
             // next to an outage, not behind a click. 349 ms measured, and it runs alongside the
             // other two rather than after them.
-            async let series = client.errorSeries(window: settings.window)
-            async let monitors = client.uptimeMonitors()
-            async let crons = client.cronMonitors()
+            let window = settings.window
+            async let series = refusable { try await client.errorSeries(window: window) }
+            async let monitors = refusable { try await client.uptimeMonitors() }
+            async let crons = refusable { try await client.cronMonitors() }
             // The issue list behind the menu-bar number, when it is not the plain event count.
             // Read the metric once so the fetch and the store below cannot disagree if it is
             // changed mid-flight. `nil` when the metric rides the series, which the sparkline
             // already needs — that case adds no request.
             let metric = settings.badgeMetric
-            async let badge = badgeIssues(for: metric, using: client)
-            data.series = try await series
-            data.monitors = try await monitors
-            data.crons = try await crons
-            if let list = try await badge { store(list, for: metric) }
-            data.lastError = nil
-            lastUpdated = .now
+            async let badge = refusable { try await self.badgeIssues(for: metric, using: client) }
+            // Each on its own: awaited as a group, a refused series kept the monitors from being
+            // stored, and the icon that turns red for an outage stopped moving without saying so.
+            var refused: SentryError?
+            if let fresh = try await series.value(orNote: &refused) { data.series = fresh }
+            if let fresh = try await monitors.value(orNote: &refused) { data.monitors = fresh }
+            if let fresh = try await crons.value(orNote: &refused) { data.crons = fresh }
+            if case .some(.some(let list)) = try await badge.value(orNote: &refused) { store(list, for: metric) }
+            if let refused {
+                note(refused)
+            } else {
+                data.lastError = nil
+                lastUpdated = .now
+            }
         } catch {
             note(error)
         }
@@ -182,7 +210,8 @@ final class AppState {
         switch metric {
         case .errorEvents: nil
         case .unresolved: try await client.unresolvedIssues(window: settings.window, limit: settings.maxIssues)
-        case .forReview: try await client.issuesForReview(window: settings.window, limit: settings.maxIssues)
+        case .assignedToMe: try await client.assignedIssues(window: settings.window, limit: settings.maxIssues)
+        case .new: try await client.newIssues(window: settings.window, limit: settings.maxIssues)
         case .escalating: try await client.escalatingIssues(window: settings.window, limit: settings.maxIssues)
         case .regressed: try await client.regressedIssues(window: settings.window, limit: settings.maxIssues)
         }
@@ -194,7 +223,8 @@ final class AppState {
         switch metric {
         case .errorEvents: break
         case .unresolved: data.issues = list
-        case .forReview: data.forReview = list
+        case .assignedToMe: data.assigned = list
+        case .new: data.new = list
         case .escalating: data.escalating = list
         case .regressed: data.regressed = list
         }
@@ -205,17 +235,30 @@ final class AppState {
         loading = true
         defer { loading = false }
         do {
-            async let issues = client.unresolvedIssues(window: settings.window, limit: settings.maxIssues)
-            async let forReview = client.issuesForReview()
-            async let escalating = client.escalatingIssues()
-            async let regressed = client.regressedIssues()
+            // The same window and limit as `badgeIssues`: these land in the slots the menu bar counts,
+            // so asking a different question here changed its number whenever the panel opened.
+            let window = settings.window
+            let limit = settings.maxIssues
+            async let issues = client.unresolvedIssues(window: window, limit: limit)
+            let hasUser = settings.tokenHasUser
+            async let assigned = refusable {
+                hasUser ? try await client.assignedIssues(window: window, limit: limit) : []
+            }
+            async let new = refusable { try await client.newIssues(window: window, limit: limit) }
+            async let escalating = refusable { try await client.escalatingIssues(window: window, limit: limit) }
+            async let regressed = refusable { try await client.regressedIssues(window: window, limit: limit) }
             async let releases = client.latestReleases()
             async let crashFree = client.crashFreeRate(window: settings.window)
             async let byProject = client.errorsByProject(window: settings.window)
             data.issues = try await issues
-            data.forReview = try await forReview
-            data.escalating = try await escalating
-            data.regressed = try await regressed
+            // A search Sentry refuses costs its own list and nothing else, and it is still
+            // reported below. When Sentry retired `is:for_review` its 400 aborted everything after
+            // it: releases, crash-free, performance and every other filter came out empty.
+            var refused: SentryError?
+            if let fresh = try await assigned.value(orNote: &refused) { data.assigned = fresh }
+            if let fresh = try await new.value(orNote: &refused) { data.new = fresh }
+            if let fresh = try await escalating.value(orNote: &refused) { data.escalating = fresh }
+            if let fresh = try await regressed.value(orNote: &refused) { data.regressed = fresh }
             // Releases, crash-free and the per-project breakdown are tolerant on purpose: a
             // surprise in any one of them must not abort the rest. A release whose project id
             // arrived as a number once threw a `typeMismatch` here and, because it was `try await`
@@ -239,11 +282,32 @@ final class AppState {
                 data.transactionThreshold = (try? await client.transactionThreshold(projectSlug: slug)) ?? 300
             }
             data.replays = (try? await client.replays(window: settings.window)) ?? []
+            // Most organizations record no replays, and then there is nothing to count.
+            data.replayCounts = data.replays.isEmpty ? [:] : (try? await client.replayCounts(
+                issueIDs: Set(data.everyIssue.map(\.id)).sorted(), window: settings.window
+            )) ?? [:]
             data.feedback = (try? await client.userFeedback()) ?? []
-            data.lastError = nil
+            if let refused { note(refused) } else { data.lastError = nil }
         } catch {
             note(error)
         }
+    }
+
+    /// What Sentry finds for `text`, or `nil` when it could not be asked. The reason goes to the
+    /// panel's notice, so an outage does not read as "nothing matches".
+    func search(_ text: String, in filter: IssueFilter) async -> [SentryIssue]? {
+        guard !settings.isRateLimited, let client else { return nil }
+        do {
+            return try await client.search(text, in: filter, limit: settings.maxIssues)
+        } catch {
+            // Typing another letter cancels the search before it. That is not a failure.
+            if !Task.isCancelled { note(error) }
+            return nil
+        }
+    }
+
+    func replayPage(_ replay: Replay) -> URL? {
+        settings.credentials().map { replay.page(on: $0.host, organization: $0.organization) }
     }
 
     func checkTokenPower() async {
@@ -253,16 +317,6 @@ final class AppState {
 
     // MARK: - What gets drawn up top
 
-    /// Drops everything that belonged to the session that just ended.
-    ///
-    /// Without this, signing out left the last numbers on screen forever: `refreshCheap` bailed
-    /// out at `guard let client` before touching anything, so the menu bar kept showing 539
-    /// errors above a panel that said "Not configured yet". The data is not stale, it belongs to
-    /// an account the app no longer has.
-    ///
-    /// Every field is listed by hand. That is the weak part: a field added later and not added
-    /// here comes back to haunt the next sign-out, and `AppState` lives in the app target, which
-    /// the suite cannot reach because it needs AppKit. Keep this next to the declarations.
     /// Drops everything that belonged to the session that just ended.
     ///
     /// One assignment, because `SessionData` is one value. It used to be eighteen by hand, which
@@ -302,7 +356,8 @@ final class AppState {
         switch settings.badgeMetric {
         case .errorEvents: data.series.total
         case .unresolved: data.issues.count
-        case .forReview: data.forReview.count
+        case .assignedToMe: data.assigned.count
+        case .new: data.new.count
         case .escalating: data.escalating.count
         case .regressed: data.regressed.count
         }
@@ -320,8 +375,7 @@ final class AppState {
     }
 
     /// The header line: the count, a "+" when it saturated the limit, and the noun pluralized. The
-    /// nouns are built so a bare "s" pluralizes them (`badgeNoun`), which also spares the header
-    /// the morphology engine that mispluralized the two-word "for review" phrase.
+    /// nouns are built so a bare "s" pluralizes them (`badgeNoun`).
     var badgeHeadline: String {
         let plus = badgeAtCap ? "+" : ""
         let noun = badgeValue == 1 ? badgeNoun : badgeNoun + "s"

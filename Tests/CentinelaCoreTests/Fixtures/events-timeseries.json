@@ -1,0 +1,15 @@
+{
+  "timeSeries": [
+    {
+      "yAxis": "count()",
+      "meta": { "valueType": "integer", "valueUnit": null, "interval": 3600000 },
+      "values": [
+        { "timestamp": 1787335200000, "value": 0, "incomplete": false },
+        { "timestamp": 1787338800000, "value": 1, "incomplete": false },
+        { "timestamp": 1787342400000, "value": 4.0, "incomplete": false },
+        { "timestamp": 1787346000000, "value": null, "incomplete": true, "incompleteReason": "NOT_ELAPSED" }
+      ]
+    }
+  ],
+  "meta": { "dataset": "errors", "start": 1787335200000, "end": 1787349600000 }
+}

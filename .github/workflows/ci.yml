@@ -25,9 +25,10 @@ concurrency:
 jobs:
   build:
     name: build and test
-    # `macos-26` pins the image instead of following `macos-latest`, which changes Xcode version
-    # without warning and turns someone else's build break into ours.
-    runs-on: macos-26
+    # `xcode-27` is the macOS 27 image, and the same one the release uses: the SDK a binary is
+    # linked against decides which look macOS gives it. Not `macos-latest`, which is still 26 and
+    # changes Xcode without warning, turning someone else's build break into ours.
+    runs-on: xcode-27
     timeout-minutes: 20
     permissions:
       contents: read
@@ -125,8 +126,12 @@ jobs:
     # the day someone touches the toolchain on purpose.
     if: github.event_name != 'push' && github.event_name != 'pull_request'
     name: build with swiftly only
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 25
+    # The compiler is not all Xcode lends: its SDK carries compiler plugins next to it that the
+    # Command Line Tools' does not. `@State` compiled with one and not with the other.
+    env:
+      DEVELOPER_DIR: /Library/Developer/CommandLineTools
     permissions:
       contents: read
     steps:
@@ -137,7 +142,7 @@ jobs:
           set -euo pipefail
           brew install swiftly
           swiftly init --assume-yes --skip-install --no-modify-profile
-          swiftly install 6.3.3 --use --assume-yes
+          swiftly install 6.4.4 --use --assume-yes
 
       # The runner image DOES ship Xcode. Without checking which compiler ended up active, this
       # job would pass green using exactly what it claims not to need, and the README's promise
@@ -148,12 +153,14 @@ jobs:
           set -euo pipefail
           export PATH="$HOME/.swiftly/bin:$PATH"
           swift --version
-          swift --version | grep -q 'swift-6\.3\.3-RELEASE' \
+          swift --version | grep -q 'swift-6\.4\.4-RELEASE' \
             || { echo "::error::the active compiler is NOT swiftly's"; exit 1; }
           # Through `make`, which is the path the README tells people to use and where toolchain
           # resolution lives. Running `swift build` directly here would leave untested exactly
           # the path that was fixed (swiftly's proxy resolves differently under make).
           make toolchain
+          xcrun --show-sdk-path | grep '^/Library/Developer/CommandLineTools/' \
+            || { echo "::error::the active SDK is Xcode's"; exit 1; }
           make build
           make test
 

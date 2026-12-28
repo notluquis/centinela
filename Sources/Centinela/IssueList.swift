@@ -10,9 +10,15 @@ import SwiftUI
 struct IssueSection: View {
     let issues: [SentryIssue]
     let loading: Bool
+    /// GitHub `owner/name` by project slug, for "Open in Claude Code".
+    let repositories: [String: String]
+    /// Replays by issue id, for "Open replays".
+    let replayCounts: [String: Int]
     /// The id of the keyboard-selected row, if any. Highlighted like a hovered row so arrow-key
     /// navigation and the pointer share one visual language.
     var selected: String?
+    /// What to say with no rows, when it is not the good news below.
+    var emptyMessage: String?
 
     /// The project only earns its place when the rows do not all come from the same one. In an
     /// organization with one busy project it says the same thing on every line, and that is the
@@ -25,10 +31,16 @@ struct IssueSection: View {
     /// exists.
     private let showsProject: Bool
 
-    init(issues: [SentryIssue], loading: Bool, selected: String? = nil) {
+    init(
+        issues: [SentryIssue], loading: Bool, repositories: [String: String] = [:],
+        replayCounts: [String: Int] = [:], selected: String? = nil, emptyMessage: String? = nil
+    ) {
         self.issues = issues
         self.loading = loading
+        self.repositories = repositories
+        self.replayCounts = replayCounts
         self.selected = selected
+        self.emptyMessage = emptyMessage
         self.showsProject = Set(issues.map(\.project.slug)).count > 1
     }
 
@@ -36,13 +48,19 @@ struct IssueSection: View {
         if issues.isEmpty {
             if loading {
                 PlaceholderRows(lines: 3)
+            } else if let emptyMessage {
+                EmptySection(message: emptyMessage, symbol: "magnifyingglass")
             } else {
                 // An empty issue list is good news, so it says so instead of "Nothing here."
                 EmptySection(message: "All clear", symbol: "checkmark.circle")
             }
         }
         ForEach(issues) { issue in
-            IssueRow(issue: issue, showsProject: showsProject, isSelected: issue.id == selected)
+            IssueRow(
+                issue: issue, showsProject: showsProject,
+                repository: repositories[issue.project.slug],
+                replays: replayCounts[issue.id] ?? 0, isSelected: issue.id == selected
+            )
         }
     }
 }
@@ -53,12 +71,20 @@ struct IssueSection: View {
 private struct IssueRow: View {
     let issue: SentryIssue
     let showsProject: Bool
+    let repository: String?
+    let replays: Int
     var isSelected = false
+
+    /// Whether anything on this Mac answers `claude-cli://`. Asked once: Claude Code registers the
+    /// handler itself, and somebody who installs it later gets the menu item on the next launch.
+    private static let hasClaudeCode = NSWorkspace.shared
+        .urlForApplication(toOpen: URL(string: "claude-cli://open")!) != nil
+    @Environment(\.openURL) private var openURL
 
     /// Sentry's triage reaches the eye only as a tint, and this is the system switch for people
     /// who cannot tell those tints apart. With it on, the word goes in the metadata line.
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
-    @State private var hovering = false
+    @LocalState private var hovering = false
 
     var body: some View {
         Link(destination: issue.permalink) {
@@ -182,6 +208,14 @@ private struct IssueRow: View {
         // hands it over without a trip to the browser. Read-only to the bone: it writes to the
         // pasteboard, never to Sentry.
         .contextMenu {
+            if Self.hasClaudeCode, let link = ClaudeCode.link(for: issue, repository: repository) {
+                Button("Open in Claude Code") { openURL(link) }
+                Divider()
+            }
+            if replays > 0 {
+                Button("Open replays (\(replays))") { openURL(issue.replaysPage) }
+                Divider()
+            }
             Button("Copy issue ID") { copy(issue.shortId) }
             Button("Copy title") { copy(issue.title) }
             Button("Copy link") { copy(issue.permalink.absoluteString) }

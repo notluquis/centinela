@@ -10,7 +10,7 @@ struct MenuBarLabel: View {
             // Gated on `isConfigured` and not just on the count being zero. The count is zero
             // once the session is forgotten, but the bar must not be able to show a number that
             // belongs to nobody even if some future path leaves data behind.
-            if watching, state.badgeValue > 0 {
+            if showsNumbers, state.badgeValue > 0 {
                 // A trailing "+" when the count hit its fetch limit, so the bar says "15+" instead
                 // of a "15" that a busy org would read as the whole story.
                 Text(state.badgeAtCap ? "\(state.badgeValue)+" : state.badgeValue.formatted())
@@ -26,7 +26,7 @@ struct MenuBarLabel: View {
             // system, and up there `Text` and `Image` are the only things that render
             // reliably. A vector shape showed up in the panel and NOT in the bar, which is
             // exactly where it was wanted.
-            if watching, let sparkline = Sparkline.image(state.data.series.points.map(\.count)) {
+            if showsNumbers, let sparkline = Sparkline.image(state.data.series.points.map(\.count)) {
                 Image(nsImage: sparkline)
             }
         }
@@ -43,12 +43,15 @@ struct MenuBarLabel: View {
     /// between its contents and "Not configured yet", so the two cannot disagree.
     private var watching: Bool { state.settings.isConfigured }
 
+    private var showsNumbers: Bool { watching && !state.quiet }
+
     private var symbol: String {
         // A seal with a tick says "everything is fine", and with no session nothing is known to
         // be fine: it was reporting on an account the app no longer reaches. A crossed-out eye
         // says the app is not looking, which is the true state and not an alarm.
         guard watching else { return "eye.slash" }
         if state.hasOutage { return "bolt.horizontal.circle.fill" }
+        if state.quiet { return "moon.zzz" }
         return state.badgeValue > 0 ? "exclamationmark.triangle.fill" : "checkmark.seal"
     }
 
@@ -61,7 +64,9 @@ struct MenuBarLabel: View {
 
     private var accessibleDescription: String {
         guard watching else { return "Not signed in. Centinela is not watching anything." }
-        var parts = [Sparkline.summary(state.data.series.points.map(\.count), window: state.settings.window)]
+        var parts = [state.quiet
+            ? "Quiet hours."
+            : Sparkline.summary(state.data.series.points.map(\.count), window: state.settings.window)]
         if state.hasOutage { parts.insert("A service is down.", at: 0) }
         return parts.joined(separator: " ")
     }
@@ -81,7 +86,7 @@ struct MenuBarLabel: View {
 /// critical information").
 struct SparklinePath: View {
     let points: [EventSeries.Point]
-    @State private var hovered: Int?
+    @LocalState private var hovered: Int?
 
     var body: some View {
         GeometryReader { geo in

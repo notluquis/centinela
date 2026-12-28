@@ -14,7 +14,7 @@ let package = Package(
         // a signature from Apple ("If no Apple Code Signing certificate is available, adhoc
         // signing can be used at minimum" — SUUpdateValidator.m). These builds carry a
         // self-signed certificate, which is not a Developer ID either, and it is not in the way.
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.9.6")
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.1")
     ],
     targets: [
         .target(

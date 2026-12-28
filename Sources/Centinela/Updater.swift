@@ -29,7 +29,7 @@ final class Updater {
     ///
     /// `canCheckForUpdates` is documented KVO-compliant in Sparkle's own header. `lastUpdateCheckDate`
     /// is **not**: its notification comes from `-updateLastUpdateCheckDate` calling
-    /// `will/didChangeValueForKey` by hand (`SPUUpdater.m`, read against Sparkle 2.9.6). If a
+    /// `will/didChangeValueForKey` by hand (`SPUUpdater.m`, read against Sparkle 2.11.1). If a
     /// version bump drops that, this line goes stale again silently and no test here can see it,
     /// because the app target has none.
     ///
@@ -42,11 +42,15 @@ final class Updater {
     private(set) var lastCheck: Date?
 
     init() {
-        // `startingUpdater: true` so the scheduled check runs on its own. The user-facing
+        // Started here so the scheduled check runs on its own. The user-facing
         // switch is `SUEnableAutomaticChecks` in `Info.plist`, which Sparkle also exposes in its
         // own UI, so there is no second setting of ours to keep in sync.
+        //
+        // Not started without a bundle, which is how `make screenshot` runs these sources: there
+        // Sparkle has no feed or version to read, says so in a modal alert, and the tool hangs
+        // behind it.
         controller = SPUStandardUpdaterController(
-            startingUpdater: true,
+            startingUpdater: Bundle.main.bundleIdentifier != nil,
             updaterDelegate: nil,
             userDriverDelegate: nil
         )

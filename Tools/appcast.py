@@ -71,6 +71,12 @@ def main() -> None:
 
     SP = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 
+    # `SURequireFeedBundleIdentifier` refuses a feed that does not name the app it is for.
+    if canal.find(f"{SP}bundleIdentifier") is None:
+        element = ET.Element(f"{SP}bundleIdentifier")
+        element.text = "cl.bioalergia.centinela"
+        canal.insert(1, element)
+
     # Republishing the same version would offer people an update to what they already run.
     for existing in canal.findall("item"):
         if (existing.findtext(f"{SP}shortVersionString") or "") == args.version:
@@ -86,8 +92,8 @@ def main() -> None:
         # `plain-text` and `html` (`SUAppcastItem.m`). With it the CHANGELOG section goes in
         # verbatim, with no conversion step to get wrong.
         #
-        # Note: Sparkle ignores the description when the appcast fails signature validation. It is
-        # not signed here, which reads as "unchecked" rather than "failed", so it renders.
+        # Note: Sparkle ignores the description when the appcast fails signature validation. The
+        # release workflow signs the feed after this script, and any edit after that breaks it.
         descripcion = ET.SubElement(item, "description")
         descripcion.set(f"{SP}format", "markdown")
         descripcion.text = pathlib.Path(args.notes_file).read_text().strip()

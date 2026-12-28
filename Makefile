@@ -17,6 +17,16 @@ SWIFTLY   := $(shell command -v swiftly 2>/dev/null)
 TOOLCHAIN := $(if $(SWIFTLY),$(shell $(SWIFTLY) use --print-location 2>/dev/null))
 SWIFT     ?= $(if $(TOOLCHAIN),$(TOOLCHAIN)/usr/bin/swift,swift)
 
+# Which SDK the binary says it was built with, and macOS believes it: below 26 the system's
+# controls get the look from before Liquid Glass. swiftly's toolchain hands the linker a `--sysroot`, which clang
+# does not read the version from, so it stamped the deployment target instead: `sdk 14.0`,
+# measured, against 26.2 with this set. `make app` checks the stamp.
+SDKROOT ?= $(shell xcrun --show-sdk-path 2>/dev/null)
+export SDKROOT
+# Swift 6.4 changed SwiftPM's build engine, and the new one keeps `SDKROOT` from the linker: back
+# to `sdk 14.0`, measured. `-isysroot` is the spelling clang does read the version from.
+LINK_SDK := $(if $(SDKROOT),-Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc $(SDKROOT))
+
 # swiftlint needs `sourcekitdInProc.framework`, which it only looks for inside Xcode. With a
 # swiftly toolchain it has to be pointed at it by hand or it dies with a dlopen `Fatal error`.
 SOURCEKIT := $(if $(TOOLCHAIN),$(TOOLCHAIN)/usr/lib)
@@ -59,7 +69,7 @@ toolchain:
 	@$(SWIFT) --version | head -1
 
 build:
-	$(SWIFT) build -c $(CONFIG)
+	$(SWIFT) build -c $(CONFIG) $(LINK_SDK)
 
 test:
 	$(SWIFT) test
@@ -76,6 +86,12 @@ app: build
 	rm -rf $(APP_DIR)
 	mkdir -p $(APP_DIR)/Contents/MacOS $(APP_DIR)/Contents/Resources
 	cp $(BUILD_DIR)/$(APP) $(APP_DIR)/Contents/MacOS/$(APP)
+	@stamped="$$(otool -l $(APP_DIR)/Contents/MacOS/$(APP) | awk '$$1 == "sdk" { print $$2; exit }')"; \
+	wanted="$$(xcrun --show-sdk-version)"; \
+	[ "$$stamped" = "$$wanted" ] || { \
+		echo "The binary says SDK $$stamped and was built with $$wanted: macOS would draw its controls in the old style."; \
+		echo "A build cached from before is not linked again when only the SDK changes: make clean, and repeat."; \
+		exit 1; }
 	sed -e 's/__VERSION__/$(VERSION)/' -e 's/__BUILD__/$(BUILD)/' \
 		Resources/Info.plist > $(APP_DIR)/Contents/Info.plist
 	# `swift build` leaves the target's resource bundle next to the binary; if it exists it has
@@ -129,15 +145,14 @@ install: app
 # rather than a picture that quietly lies.
 #
 # `CentinelaApp.swift` is excluded because the tool brings its own `@main`, and `CentinelaCore` is
-# linked from its object files: SwiftPM builds no static library for a library target.
+# linked from its object file, where SwiftPM leaves it from Swift 6.4 on.
 screenshot: build
 	@SDK="$$(xcrun --show-sdk-path)"; \
-	OBJS="$$(ls Sources/CentinelaCore/*.swift | sed 's|Sources/CentinelaCore/|$(BUILD_DIR)/CentinelaCore.build/|;s|$$|.o|')"; \
 	APPSRC="$$(ls Sources/Centinela/*.swift | grep -v CentinelaApp.swift)"; \
 	$(TOOLCHAIN)/usr/bin/swiftc -O -sdk "$$SDK" -target arm64-apple-macos14.0 \
-	  -I $(BUILD_DIR)/Modules -L $(BUILD_DIR) -F $(BUILD_DIR) -framework Sparkle \
+	  -I $(BUILD_DIR) -L $(BUILD_DIR) -F $(BUILD_DIR) -framework Sparkle \
 	  -Xlinker -rpath -Xlinker "$(PWD)/$(BUILD_DIR)" \
-	  $$APPSRC Tools/screenshot.swift $$OBJS -o $(BUILD_DIR)/screenshot
+	  $$APPSRC Tools/screenshot.swift $(BUILD_DIR)/CentinelaCore.o -o $(BUILD_DIR)/screenshot
 	$(BUILD_DIR)/screenshot docs/panel.png
 
 # A disk image for people, next to the zip Sparkle updates from.

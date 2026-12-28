@@ -6,17 +6,20 @@ import Foundation
 extension SentryClient {
         // MARK: - The cheap calls: this is what every cycle asks for
 
-        /// 378 ms and 937 B measured against a real organization: three times faster and eleven
-        /// times lighter than fetching the issue list. This is what feeds the count and the
-        /// sparkline.
+        /// Feeds the count and the sparkline. Measured on 2026-12-27 over 24 hours:
+        /// 363 to 456 ms and 1685 B, against 3527 B and about a second for a two-issue list.
+        ///
+        /// `events-timeseries` and not `events-stats`: the first is in Sentry's published API and
+        /// the second is marked experimental in their source. `dataset` is explicit because
+        /// leaving it out means `discover`, which Sentry is removing.
         public func errorSeries(window: TimeWindow, interval: String = "1h") async throws -> EventSeries {
-            let data = try await get("events-stats", [
+            try await get(EventSeries.self, "events-timeseries", [
                 .init(name: "statsPeriod", value: window.rawValue),
                 .init(name: "interval", value: interval),
                 .init(name: "yAxis", value: "count()"),
+                .init(name: "dataset", value: "errors"),
                 .init(name: "query", value: "event.type:error")
             ] + scope)
-            return try EventSeries(json: data)
         }
 
         /// 490 ms measured. Returns the monitors' configuration, not their history.
@@ -29,51 +32,64 @@ extension SentryClient {
         /// 1047 ms and 10.6 KB measured: the most expensive route in the API. That is why it is not
         /// in the periodic cycle: it is fetched when someone opens the panel and wants to read.
         public func unresolvedIssues(window: TimeWindow, limit: Int = 15) async throws -> [SentryIssue] {
-            try await issues(matching: "is:unresolved", window: window, limit: limit)
+            try await issues(matching: IssueFilter.unresolved.query, window: window, limit: limit)
         }
 
-        public func issuesForReview(window: TimeWindow = .fourteenDays, limit: Int = 10) async throws -> [SentryIssue] {
-            try await issues(matching: "is:unresolved is:for_review", window: window, limit: limit)
+        /// Issues created in the last seven days, by Sentry's definition of "new".
+        public func newIssues(window: TimeWindow, limit: Int) async throws -> [SentryIssue] {
+            try await issues(matching: IssueFilter.new.query, window: window, limit: limit)
+        }
+
+        /// Open issues assigned to whoever the token belongs to.
+        ///
+        /// Only ask with a token that belongs to a person (`AppSettings.tokenHasUser`). With an
+        /// organization token Sentry resolves `me` to a user that does not exist and answers an
+        /// empty list with a 200, which reads as "nothing is yours".
+        public func assignedIssues(window: TimeWindow, limit: Int) async throws -> [SentryIssue] {
+            try await issues(matching: IssueFilter.assignedToMe.query, window: window, limit: limit)
         }
 
         /// Issues Sentry itself flagged as getting worse. They come back with `substatus: escalating`.
         public func escalatingIssues(
-        window: TimeWindow = .fourteenDays, limit: Int = 10
+        window: TimeWindow, limit: Int
     ) async throws -> [SentryIssue] {
-            try await issues(matching: "is:unresolved is:escalating", window: window, limit: limit)
+            try await issues(matching: IssueFilter.escalating.query, window: window, limit: limit)
         }
 
         /// Issues that came back after being marked resolved (`substatus: regressed`).
-        public func regressedIssues(window: TimeWindow = .fourteenDays, limit: Int = 10) async throws -> [SentryIssue] {
-            try await issues(matching: "is:unresolved is:regressed", window: window, limit: limit)
+        public func regressedIssues(window: TimeWindow, limit: Int) async throws -> [SentryIssue] {
+            try await issues(matching: IssueFilter.regressed.query, window: window, limit: limit)
         }
 
         /// Issues someone has marked resolved. `is:resolved` is documented alongside `is:unresolved`.
-        public func resolvedIssues(window: TimeWindow = .fourteenDays, limit: Int = 10) async throws -> [SentryIssue] {
-            try await issues(matching: "is:resolved", window: window, limit: limit)
+        public func resolvedIssues(window: TimeWindow, limit: Int) async throws -> [SentryIssue] {
+            try await issues(matching: IssueFilter.resolved.query, window: window, limit: limit)
         }
 
         /// Archived (ignored) issues. Sentry renamed "ignored" to "archived"; the token is
         /// `is:archived`.
-        public func archivedIssues(window: TimeWindow = .fourteenDays, limit: Int = 10) async throws -> [SentryIssue] {
-            try await issues(matching: "is:archived", window: window, limit: limit)
+        public func archivedIssues(window: TimeWindow, limit: Int) async throws -> [SentryIssue] {
+            try await issues(matching: IssueFilter.archived.query, window: window, limit: limit)
         }
 
         /// Every issue regardless of status. The endpoint defaults to `is:unresolved` when the
         /// query is omitted, so "all" is an explicit EMPTY query — `query=` returns resolved and
         /// archived issues too.
-        public func allIssues(window: TimeWindow = .fourteenDays, limit: Int = 10) async throws -> [SentryIssue] {
-            try await issues(matching: "", window: window, limit: limit)
+        public func allIssues(window: TimeWindow, limit: Int) async throws -> [SentryIssue] {
+            try await issues(matching: IssueFilter.all.query, window: window, limit: limit)
         }
 
         /// The issue lists differ only in the search query, so they share one call. Adding another
-        /// is a line, and none of them can forget the project or environment filter.
-        private func issues(matching query: String, window: TimeWindow, limit: Int) async throws -> [SentryIssue] {
+        /// is a line, and none of them can forget the order or the project and environment filter.
+        func issues(
+            matching query: String, window: TimeWindow, limit: Int, extra: [URLQueryItem] = []
+        ) async throws -> [SentryIssue] {
             try await get([SentryIssue].self, "issues", [
                 .init(name: "query", value: query),
                 .init(name: "statsPeriod", value: window.rawValue),
+                .init(name: "sort", value: sort.rawValue),
                 .init(name: "limit", value: String(limit))
-            ] + scope)
+            ] + extra + scope)
         }
 
         public func latestReleases(limit: Int = 5) async throws -> [Release] {
@@ -205,7 +221,7 @@ extension SentryClient {
             do {
                 _ = try await get("audit-logs", [.init(name: "per_page", value: "1")])
                 return false
-            } catch SentryError.forbidden, SentryError.http(404) {
+            } catch SentryError.forbidden, SentryError.http(404, _, _) {
                 return true
             } catch {
                 // A network failure says nothing about the token: no accusations without evidence.

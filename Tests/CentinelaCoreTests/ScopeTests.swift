@@ -44,18 +44,29 @@ struct ScopeTests {
     @Test("A picked environment travels with the query")
     func environmentScope() async throws {
         let session = StubServer.session()
-        StubServer.enqueue(session, "/events-stats/", #"{"data":[]}"#)
+        StubServer.enqueue(session, "/events-timeseries/", #"{"timeSeries":[]}"#)
         _ = try await client(session, environment: "production").errorSeries(window: .twentyFourHours)
         let asked = try #require(StubServer.requests(session).first?.path)
         #expect(asked.contains("environment=production"))
     }
 
+    /// Leaving `dataset` out means `discover`, which Sentry is removing.
+    @Test("The error series names the errors dataset")
+    func errorSeriesDataset() async throws {
+        let session = StubServer.session()
+        StubServer.enqueue(session, "/events-timeseries/", #"{"timeSeries":[]}"#)
+        _ = try await client(session).errorSeries(window: .twentyFourHours)
+        let asked = try #require(StubServer.requests(session).first?.path)
+        #expect(asked.contains("dataset=errors"))
+    }
+
     /// The colons are NOT percent-encoded: they are legal in a query value and `URLComponents`
     /// leaves them alone. Asserting on `%3A` passes against an imagined URL and fails against the
     /// real one.
-    @Test("The four issue lists differ only in the query", arguments: [
+    @Test("The issue lists differ only in the query", arguments: [
         ("unresolved", "query=is:unresolved&"),
-        ("for review", "is:for_review"),
+        ("assigned to me", "query=is:unresolved%20assigned:me&"),
+        ("new", "query=is:unresolved%20is:new&"),
         ("escalating", "is:escalating"),
         ("regressed", "is:regressed")
     ])
@@ -65,9 +76,10 @@ struct ScopeTests {
         let api = client(session)
         switch name {
         case "unresolved": _ = try await api.unresolvedIssues(window: .twentyFourHours)
-        case "for review": _ = try await api.issuesForReview()
-        case "escalating": _ = try await api.escalatingIssues()
-        default: _ = try await api.regressedIssues()
+        case "assigned to me": _ = try await api.assignedIssues(window: .fourteenDays, limit: 10)
+        case "new": _ = try await api.newIssues(window: .fourteenDays, limit: 10)
+        case "escalating": _ = try await api.escalatingIssues(window: .fourteenDays, limit: 10)
+        default: _ = try await api.regressedIssues(window: .fourteenDays, limit: 10)
         }
         let asked = try #require(StubServer.requests(session).first?.path)
         #expect(asked.contains(expected))

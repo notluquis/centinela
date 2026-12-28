@@ -39,6 +39,7 @@ struct RoutesTests {
     @Test("No error message carries the token", arguments: [
         (403, #"{"detail":"you cannot do that"}"#),
         (401, ""),
+        (400, #"{"detail":"Invalid value for \"is\" search"}"#),
         (500, "upstream exploded"),
         (200, "this is not json at all")
     ])
@@ -54,6 +55,45 @@ struct RoutesTests {
             // Not just the whole token: any recognisable piece of it would be as bad.
             #expect(!shown.contains("sntrys_"))
             #expect(!shown.isEmpty, "an error nobody can read is its own problem")
+        }
+    }
+
+    @Test("An HTTP error names the route and repeats Sentry's reason", arguments: [
+        (400, #"{"detail":"bad search"}"#, "Sentry answered 400 for `issues`: bad search"),
+        (410, #"{"message":"dataset gone"}"#, "Sentry answered 410 for `issues`: dataset gone"),
+        (500, "upstream exploded", "Sentry answered 500 for `issues`.")
+    ])
+    func httpErrorsExplainThemselves(status: Int, body: String, expected: String) async {
+        let session = StubServer.session()
+        StubServer.enqueue(session, "/issues/", body, status: status)
+        do {
+            _ = try await client(session).unresolvedIssues(window: .twentyFourHours)
+            Issue.record("the request should not have succeeded")
+        } catch {
+            #expect((error as? LocalizedError)?.errorDescription == expected)
+        }
+    }
+
+    @Test("A refused request costs its own result and is still reported")
+    func refusalIsKept() async throws {
+        var refused: SentryError?
+        let gone = try await refusable { () async throws -> Int in
+            throw SentryError.http(410, path: "events-timeseries", detail: nil)
+        }
+        #expect(gone.value(orNote: &refused) == nil)
+        #expect(try await refusable { 7 }.value(orNote: &refused) == 7)
+        guard case .http(410, _, _) = refused else {
+            Issue.record("the refusal was lost")
+            return
+        }
+    }
+
+    @Test("A 401 or a 429 is about every request, so it still stops the refresh", arguments: [
+        SentryError.unauthorized, .rateLimited(retryAfter: 45)
+    ])
+    func accountWideErrorsStillThrow(error: SentryError) async {
+        await #expect(throws: SentryError.self) {
+            _ = try await refusable { () async throws -> Int in throw error }
         }
     }
 

@@ -18,6 +18,39 @@ extension View {
     func glassButton() -> some View {
         modifier(GlassButton())
     }
+
+    /// The surface behind a text field of our own, which has no style API to ask for it.
+    func glassField() -> some View {
+        modifier(GlassField())
+    }
+
+    /// The picker that switches sections. macOS 27 has a style for exactly this, which VoiceOver
+    /// reads as tabs instead of as a value being chosen. `canImport` because the SDK before it
+    /// has no such name, and `#available` alone does not help the compiler with that.
+    ///
+    /// From macOS 26 a segmented control is as wide as its labels, and stopped short of the
+    /// panel's edge. Before, it filled the width by itself.
+    @ViewBuilder
+    func sectionTabs() -> some View {
+        #if canImport(SwiftUI, _version: 8)
+        if #available(macOS 27.0, *) {
+            pickerStyle(.tabs).buttonSizing(.flexible)
+        } else {
+            wideSegments()
+        }
+        #else
+        wideSegments()
+        #endif
+    }
+
+    @ViewBuilder
+    private func wideSegments() -> some View {
+        if #available(macOS 26.0, *) {
+            pickerStyle(.segmented).buttonSizing(.flexible)
+        } else {
+            pickerStyle(.segmented)
+        }
+    }
 }
 
 /// Glass is a transparent material, and "Reduce transparency" is the system switch for people who
@@ -32,9 +65,22 @@ private struct GlassButton: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *), !reduceTransparency {
-            content.buttonStyle(.glass)
+            content.buttonStyle(.glass).buttonBorderShape(.circle)
         } else {
             content.buttonStyle(.plain)
+        }
+    }
+}
+
+private struct GlassField: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *), !reduceTransparency {
+            content.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            content.background(.quaternary.opacity(0.6), in: Capsule())
         }
     }
 }

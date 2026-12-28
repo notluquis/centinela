@@ -5,7 +5,9 @@ public enum SentryError: LocalizedError, Sendable {
     case unauthorized
     case forbidden(String)
     case rateLimited(retryAfter: TimeInterval?)
-    case http(Int)
+    /// The route and Sentry's own explanation travel with the code. "Sentry answered 400." was
+    /// true and useless: a dozen routes are asked and it named none of them.
+    case http(Int, path: String, detail: String?)
     case unexpectedResponse(String)
 
     public var errorDescription: String? {
@@ -22,10 +24,38 @@ public enum SentryError: LocalizedError, Sendable {
             // happen rather than what sounded reassuring.
             wait.map { "Sentry rate-limited this. Not asking again for \(Int($0))s." }
                 ?? "Sentry rate-limited this."
-        case .http(let code):
-            "Sentry answered \(code)."
+        case .http(let code, let path, let detail):
+            "Sentry answered \(code) for `\(path.split(separator: "/").last ?? "?")`"
+                + (detail.map { ": \($0)" } ?? ".")
         case .unexpectedResponse(let what):
             "Unexpected response from Sentry: \(what)"
+        }
+    }
+}
+
+/// Runs one request so that Sentry refusing it does not take down the ones asked alongside it.
+///
+/// Only `.http` becomes a value. A 401, a 429 or no network is about every request and not this
+/// one, so it still throws and stops the refresh.
+public func refusable<T: Sendable>(
+    _ request: @Sendable () async throws -> T
+) async throws -> Result<T, SentryError> {
+    do {
+        return .success(try await request())
+    } catch let error as SentryError {
+        guard case .http = error else { throw error }
+        return .failure(error)
+    }
+}
+
+extension Result where Failure == SentryError {
+    /// The value, or `nil` after keeping the first refusal so that somebody reports it.
+    public func value(orNote refused: inout SentryError?) -> Success? {
+        switch self {
+        case .success(let value): return value
+        case .failure(let error):
+            refused = refused ?? error
+            return nil
         }
     }
 }
@@ -49,7 +79,8 @@ public struct Credentials: Sendable, Equatable {
 /// `X-Sentry-Replacement-Endpoint`. Ignoring those headers is how an app finds out about a
 /// change on the day it stops working, with an error that never mentions deprecation.
 ///
-/// As of 2026-08-22 none of the five routes Centinela uses carries these headers.
+/// The headers can be about a parameter and not the route: in December 2026 `events-stats` carried
+/// them only for requests that used a legacy dataset, which includes leaving `dataset` out.
 public struct DeprecationNotice: Sendable, Equatable {
     public let path: String
     public let date: String
@@ -64,6 +95,8 @@ public struct SentryClient: Sendable {
     /// `production`, so nothing is being mixed. The day a `staging` appears, an unfiltered count
     /// silently folds it in, which is the kind of wrong number nobody notices.
     let environment: String?
+    /// The order every issue list is asked for in.
+    let sort: IssueSort
     let session: URLSession
     /// Called when a response carries Sentry's deprecation headers.
     private let onDeprecation: (@Sendable (DeprecationNotice) -> Void)?
@@ -72,12 +105,14 @@ public struct SentryClient: Sendable {
         credentials: Credentials,
         projectID: String? = nil,
         environment: String? = nil,
+        sort: IssueSort = .lastSeen,
         session: URLSession? = nil,
         onDeprecation: (@Sendable (DeprecationNotice) -> Void)? = nil
     ) {
         self.credentials = credentials
         self.projectID = projectID
         self.environment = environment
+        self.sort = sort
         self.onDeprecation = onDeprecation
         if let session {
             self.session = session
@@ -150,7 +185,12 @@ public struct SentryClient: Sendable {
         // Only when there is something: assigning an empty array leaves the URL ending in a
         // bare `?` (`…/organizations/?`). Sentry tolerates it, but it is junk that later shows
         // up in someone else's logs and in any URL comparison.
-        if !query.isEmpty { components.queryItems = query }
+        if !query.isEmpty {
+            components.queryItems = query
+            // `URLComponents` leaves `+` alone and Sentry reads it as a space, so searching for
+            // "C++" would look for "C  ".
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacing("+", with: "%2B")
+        }
 
         var request = URLRequest(url: components.url!)
         request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
@@ -170,14 +210,19 @@ public struct SentryClient: Sendable {
         case 401:
             throw SentryError.unauthorized
         case 403:
-            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
-            throw SentryError.forbidden(detail ?? "403")
+            throw SentryError.forbidden(Self.detail(in: data) ?? "403")
         case 429:
             let wait = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
             throw SentryError.rateLimited(retryAfter: wait)
         default:
-            throw SentryError.http(http.statusCode)
+            throw SentryError.http(http.statusCode, path: path, detail: Self.detail(in: data))
         }
+    }
+
+    /// Sentry explains most errors under `detail`, and a brownout's 410 under `message`.
+    private static func detail(in data: Data) -> String? {
+        let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return root?["detail"] as? String ?? root?["message"] as? String
     }
 
     func get<T: Decodable>(_ type: T.Type, _ path: String, _ query: [URLQueryItem]) async throws -> T {
@@ -237,19 +282,20 @@ public enum TimeWindow: String, CaseIterable, Sendable {
 
 /// What the menu-bar number counts.
 ///
-/// Error *events* (`events-stats`, all issue statuses) read next to the panel's issue list as if
+/// Error *events* (`events-timeseries`, all issue statuses) read next to the panel's issue list as if
 /// they were the same quantity: 147 events across 3 unresolved issues invites the reading that 144
 /// are missing. They are different questions — one counts occurrences, the other open issue groups
 /// — so this lets the number answer the one the reader means.
 ///
 /// `.errorEvents` is the default because it rides the cheap series the cycle already fetches
-/// (937 B), keeping a fresh install off the periodic issue-list read that AGENTS.md keeps out of
+/// (1685 B), keeping a fresh install off the periodic issue-list read that AGENTS.md keeps out of
 /// the cheap cycle. Every other case adds one issue-list read per cycle, so choosing one is opting
 /// into that traffic knowingly — and it persists once chosen.
 public enum BadgeMetric: String, CaseIterable, Sendable {
     case errorEvents
     case unresolved
-    case forReview
+    case assignedToMe
+    case new
     case escalating
     case regressed
 
@@ -258,20 +304,21 @@ public enum BadgeMetric: String, CaseIterable, Sendable {
         switch self {
         case .errorEvents: "Error events"
         case .unresolved: "Unresolved issues"
-        case .forReview: "Issues for review"
+        case .assignedToMe: "Issues assigned to me"
+        case .new: "New issues"
         case .escalating: "Escalating issues"
         case .regressed: "Regressed issues"
         }
     }
 
     /// The singular noun for the panel header. The head is the LAST word on purpose: the header
-    /// pluralizes by appending "s", so "for-review issue" → "for-review issues", where "issue for
-    /// review" would wrongly become "issue for reviews".
+    /// pluralizes by appending "s".
     public var noun: String {
         switch self {
         case .errorEvents: "error"
         case .unresolved: "unresolved issue"
-        case .forReview: "for-review issue"
+        case .assignedToMe: "assigned issue"
+        case .new: "new issue"
         case .escalating: "escalating issue"
         case .regressed: "regressed issue"
         }
